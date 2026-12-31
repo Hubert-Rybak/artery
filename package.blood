@@ -3,7 +3,6 @@ Package {
     version: "0.1.0"
     src: "src"
     entry: "artery.main"
-    toolchain: "0.0.28"
     windows: Windows {
         icon: "assets/artery.ico"
         product: "Artery"
@@ -11,24 +10,10 @@ Package {
     }
     // Wire the standard library's filesystem services at the entry point.
     ffi: Ffi {}
-    grants: [
-        Grant {
-            via: ["bdu", "terminal"]
-            source: .Git { url: "https://github.com/anomalyco/blood.git", path: "pkg/terminal" }
-            caps: [.Env], allow_ffi: true
-        }
-    ]
     deps: [
-        // bdu is an app in the 0.0.28 source tree. Use its scanner as a
-        // library. The terminal is a transitive dependency of its CLI.
         Dep {
             name: "bdu"
-            source: .Git {
-                url: "https://github.com/anomalyco/blood.git"
-                rev: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
-                path: "apps/bdu"
-            }
-            caps: [.Env, .Fs, .Stdio, .Scheduler, .Tty, .Clock, .Process]
+            caps: [.Env, .Fs, .Stdio, .Scheduler, .Clock]
             allow_ffi: true
         }
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }

@@ -1,0 +1,10 @@
+namespace bdu
+
+/// Trailing separator appended to directory names in human output: `\` on Windows, `/` on POSIX.
+pub fn dir_trail_sep(os: u8) -> u8 { if os == 2u8 { '\\' } else { '/' } }
+
+pub fn depth_of(t: Tree, id: NodeId) -> u64 {
+    let d: u64 = 0u64; let cur: NodeId = id
+    while cur != ROOT_ID { d += 1u64; cur = t.nodes[cur.raw.to_u64()].parent }
+    d
+}

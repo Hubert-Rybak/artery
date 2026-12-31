@@ -4,3 +4,4 @@
 *.svg text eol=lf
 *.png binary
 *.ico binary
+vendor/bdu/** linguist-vendored
