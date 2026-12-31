@@ -11,7 +11,7 @@ contents="$app/Contents"
 icons=build/Artery.iconset
 mkdir -p "$contents/MacOS" "$contents/Resources/licenses" "$icons" dist
 blood build --release --frozen -o "$contents/MacOS/Artery"
-lipo -verify_arch arm64 "$contents/MacOS/Artery"
+lipo "$contents/MacOS/Artery" -verify_arch arm64
 for size in 16 32 128 256 512; do
     sips -z "$size" "$size" packaging/artery-icon.png --out "$icons/icon_${size}x${size}.png" >/dev/null
     sips -z "$((size*2))" "$((size*2))" packaging/artery-icon.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null

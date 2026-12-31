@@ -5,13 +5,9 @@ $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Componen
 if (-not $vs) { throw 'MSVC x64 tools not found' }
 Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
 Enter-VsDevShell -VsInstallPath $vs -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
-$env:BLOOD_CC = "$env:ProgramFiles\LLVM\bin\clang.exe"
-& $env:BLOOD_CC --version
-blood pkg fetch
-blood check --frozen
-blood test --frozen --engine native --release
+.\scripts\build-windows.ps1 -Test
 New-Item -ItemType Directory -Force build\windows\licenses, dist | Out-Null
-blood build --release --frozen -o build\windows\Artery.exe
+Copy-Item build\Artery.exe build\windows\Artery.exe
 $binary = Get-Item build\windows\Artery.exe
 if ($binary.VersionInfo.ProductName -ne 'Artery') { throw 'Missing Artery version information' }
 foreach ($name in 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'UNICODE-LICENSE.txt') {

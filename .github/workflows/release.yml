@@ -11,6 +11,7 @@ on:
       - '.github/release/**'
       - 'packaging/**'
       - 'scripts/*-linux.sh'
+      - 'scripts/build-windows.ps1'
       - 'package.blood'
       - 'package.lock'
       - 'workspace.blood'
