@@ -1,0 +1,68 @@
+namespace artery
+
+/// Scan problems only allocate a list when the user asks for details.
+fn list_issues(mut s: State) {
+    s.issues.clear()
+    for i in 0..s.tree.nodes.len() {
+        let flags = s.tree.nodes[i].flags
+        if flags.has(bdu.FLAG_READ_ERR) || !(flags.exclude() is .None) {
+            s.issues.push(bdu.NodeId { raw: i.to_u32() })
+        }
+    }
+    s.inspecting = true
+    s.picker_offset = 0.0
+}
+
+fn issue_label(flags: bdu.ItemFlags) -> str {
+    match flags.exclude() {
+        .OtherFs => "Other filesystem"
+        .KernFs => "Virtual filesystem"
+        .Cycle => "Cycle"
+        .Firmlink => "Firmlink"
+        .CacheTag => "Cache"
+        .Pattern => "Excluded"
+        .None => "Read error"
+    }
+}
+
+fn issues_view(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
+    v.row("top", ui.Box { align: .Center, gap: 12.0, h: .Fixed(52.0) }) { mut v =>
+        brand(mut v)
+        v.space()
+        chip(mut v, "close", "Back to scan", .Cancel, false)
+    }
+    label(mut v, "Scan details", 22.0, ui.FACE_SEMIBOLD, INK)
+    label(mut v, "Select a path to see its containing folder. Totals exclude unreadable data.", 14.0, ui.FACE_REGULAR, MUTED)
+    let height = h - 175.0
+    let r = visible(s.picker_offset, s.issues.len(), height, 40.0)
+    let panel = v.style(ui.Style { bg: .Some(rgb(PANEL)), radius: 10.0 })
+    let window = v.open_row("window", ui.Box { h: .Fill, style: panel, pad: ui.Insets.all(12.0) })
+    let row = v.style(ui.Style { hover_bg: .Some(rgb(HOVER)), radius: 6.0 })
+    v.col("issues", ui.Box { h: .Fill }) { mut v =>
+        for i in r.first..r.end {
+            let id = s.issues[i]
+            let text = fit(mut v, bdu.human_sanitize_str(s.tree.path_of(id)), w - 260.0, 13.0, ui.FACE_MEDIUM)
+            v.row_ix(i, ui.Box { h: .Fixed(40.0), align: .Center, gap: 15.0, style: row, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                v.on_click(.Locate(id))
+                label(mut v, text, 13.0, ui.FACE_MEDIUM, INK)
+                v.space()
+                label(mut v, issue_label(s.tree.nodes[id.raw.to_u64()].flags), 12.0, ui.FACE_MEDIUM, CORAL)
+            }
+        }
+    }
+    scrollbar(mut v, r)
+    v.end(move window)
+    scrolling(mut v, r, s.picker_offset, 40.0)
+}
+
+fn welcome(mut v: ui.View<Msg>, s: State, w: f32) {
+    v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 14.0 }) { mut v =>
+        v.row("brand", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v => brand(mut v) }
+        label(mut v, "Following paths through your filesystem", 15.0, ui.FACE_MEDIUM, MUTED)
+        v.spacer("gap", .Hug, .Fixed(18.0))
+        if s.status.len > 0 { label(mut v, s.status, 14.0, ui.FACE_MEDIUM, CORAL) }
+        let path = fit(mut v, bdu.human_sanitize_str(s.path), w - 50.0, 13.0, ui.FACE_MEDIUM)
+        label(mut v, path, 13.0, ui.FACE_MEDIUM, MUTED)
+        chip(mut v, "open", "Open folder", .Browse, true)
+    }
+}

@@ -23,12 +23,12 @@ fn stats(mut v: ui.View<Msg>, s: State, w: f32) {
     v.row("stats", ui.Box { h: .Fixed(64.0), align: .Center, gap: 16.0 }) { mut v =>
         label(mut v, human(s.tree.bytes_of(s.current, s.apparent)), 30.0, ui.FACE_SEMIBOLD, INK)
         block(mut v, "sep", 1.0, 24.0, 0.0, LINE)
-        label(mut v, "${s.folder.files.len()} files", 14.0, ui.FACE_MEDIUM, MUTED)
-        label(mut v, "${s.folder.folders} folders", 14.0, ui.FACE_MEDIUM, MUTED)
+        label(mut v, quantity(s.folder.files.len(), "file", "files"), 14.0, ui.FACE_MEDIUM, MUTED)
+        label(mut v, quantity(s.folder.folders, "folder", "folders"), 14.0, ui.FACE_MEDIUM, MUTED)
         v.space()
         if w > 950.0 && s.tree.root_path.len != 0 {
             block(mut v, "done", 7.0, 7.0, 3.5, 0x56cfac)
-            label(mut v, "Scanned in ${s.elapsed} ms", 12.0, ui.FACE_REGULAR, MUTED)
+            label(mut v, "Scanned in ${count_text(s.elapsed)} ms", 12.0, ui.FACE_REGULAR, MUTED)
         }
         let modes: [str; 2] = ["On disk", "Logical"]
         ui.kit.segments(mut v, "metric", modes, if s.apparent { 1 } else { 0 }, 170.0, .Dark, |i| Msg.Mode(i))
@@ -51,7 +51,8 @@ fn footer(mut v: ui.View<Msg>, s: State, w: f32, hover: bdu.NodeId) {
         }
         v.space()
         if s.tree.error_count + s.tree.excluded_count > 0 {
-            label(mut v, "${s.tree.error_count} errors · ${s.tree.excluded_count} excluded", 12.0, ui.FACE_MEDIUM, CORAL)
+            let errors = quantity(s.tree.error_count, "error", "errors")
+            small(mut v, "issues", "${errors} · ${s.tree.excluded_count} excluded", .Issues)
         }
         if selected && s.tree.nodes[s.selected.raw.to_u64()].parent != s.current {
             small(mut v, "enclosing", "Show in folder", .Enclosing)
@@ -109,9 +110,10 @@ fn picker(mut v: ui.View<Msg>, s: State, width: f32) {
 fn loading(mut v: ui.View<Msg>, s: State, w: f32) {
     v.col("loading", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: 18.0 }) { mut v =>
         ui.kit.spinner(mut v, "spinner", 32.0, rgb(CORAL))
-        let path = fit(mut v, "${s.status} ${s.path}", w - 40.0, 20.0, ui.FACE_SEMIBOLD)
+        let phase = if s.status == "Indexing" { "Indexing" } else { "Scanning" }
+        let path = fit(mut v, "${phase} ${s.path}", w - 40.0, 20.0, ui.FACE_SEMIBOLD)
         label(mut v, path, 20.0, ui.FACE_SEMIBOLD, INK)
-        label(mut v, "${s.files} files    ·    ${s.dirs} folders    ·    ${human(s.bytes)}", 14.0, ui.FACE_MEDIUM, MUTED)
+        label(mut v, "${count_text(s.files)} files    ·    ${count_text(s.dirs)} folders    ·    ${human(s.bytes)}", 14.0, ui.FACE_MEDIUM, MUTED)
         chip(mut v, "stop", "Stop scan", .Cancel, false)
     }
 }
@@ -124,9 +126,11 @@ fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, .Cancel)
     if s.busy || s.pending { loading(mut v, s, w) }
     else if s.picking { picker(mut v, s, w) }
+    else if s.tree.root_path.len == 0 { welcome(mut v, s, w) }
     else if w < 700.0 || h < 385.0 {
         label(mut v, "Enlarge the window to view the scan.", 14.0, ui.FACE_REGULAR, MUTED)
-    } else {
+    } else if s.inspecting { issues_view(mut v, s, w, h) }
+    else {
         header(mut v, s, w)
         stats(mut v, s, w)
         let body = h - 184.0

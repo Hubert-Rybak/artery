@@ -170,3 +170,39 @@ test "expanding branches preserves unrelated rows and collapses all descendants"
         assert !expanded(s, 0) && s.results.len() == 2 && s.results[1] == last
     }
 }
+
+test "one file category splits into selectable nonoverlapping ranges" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        for i in 0..512u64 { std.sys.write_text(tmp.join("part-${i}.txt")?, "a")? }
+        let s = read_fixture(tmp.path())
+        assert s.atlas.end == 16
+        let n = 0u64
+        for i in 0..s.atlas.end {
+            let item = s.atlas.tiles[i]
+            assert item.range && item.skip == n
+            action(mut s, .Bucket(i))
+            assert s.results.len() == 32
+            assert s.results[0] == s.folder.rows[n]
+            n += s.results.len()
+        }
+        assert n == 512
+        action(mut s, .Clear)
+        action(mut s, .Search("PART-5"))
+        assert s.results.len() == 23
+        action(mut s, .Search("part-50"))
+        assert s.results.len() == 11
+        action(mut s, .Search("part-501"))
+        assert s.results.len() == 1
+        action(mut s, .Search(""))
+        assert s.results.len() == 512
+    }
+}
+
+test "counts are grouped for large scans and use singular labels" {
+    assert count_text(1234567) == "1,234,567"
+    assert quantity(1, "folder", "folders") == "1 folder"
+    assert quantity(0, "file", "files") == "0 files"
+}

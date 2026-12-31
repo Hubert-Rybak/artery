@@ -43,7 +43,7 @@ fn table_row(mut v: ui.View<Msg>, s: State, i: u64, w: f32, mut hover: bdu.NodeI
     v.col("name", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
         label(mut v, title, 13.0, ui.FACE_MEDIUM, INK)
         if types {
-            label(mut v, "${s.folder.types[i].count} files", 11.0, ui.FACE_REGULAR, MUTED)
+            label(mut v, quantity(s.folder.types[i].count, "file", "files"), 11.0, ui.FACE_REGULAR, MUTED)
         } else if s.tree.nodes[id.raw.to_u64()].flags.has(bdu.FLAG_READ_ERR) {
             label(mut v, "Read error", 11.0, ui.FACE_MEDIUM, CORAL)
         } else if !(s.tree.nodes[id.raw.to_u64()].flags.exclude() is .None) {
@@ -69,7 +69,8 @@ fn list_panel(mut v: ui.View<Msg>, s: State, width: f32, h: f32, mut hover: bdu.
     ui.kit.segments(mut v, "tabs", tabs, s.tab, w, .Dark, |i| Msg.Tab(i))
     if s.tab != 2 {
         if s.ext != NONE || s.group != NONE {
-            let text = if s.ext != NONE { ext_label(s, s.ext) } else { GROUPS[s.group] }
+            let type_name = if s.ext != NONE { ext_label(s, s.ext) } else { GROUPS[s.group] }
+            let text = "${type_name} · ${count_text(s.results.len())}"
             v.row("filter", ui.Box { align: .Center, h: .Fixed(34.0) }) { mut v =>
                 let title = fit(mut v, text, w - 108.0, 13.0, ui.FACE_MEDIUM)
                 label(mut v, title, 13.0, ui.FACE_MEDIUM, INK)
@@ -78,12 +79,15 @@ fn list_panel(mut v: ui.View<Msg>, s: State, width: f32, h: f32, mut hover: bdu.
             }
         } else {
             let st = input_style(mut v)
-            v.field("query", if s.tab == 0 { "Filter this folder" } else { "Filter all files" }, s.query, ui.FieldSpec { style: st }, |move q| Msg.Search(move q))
+            v.field("query", if s.tab == 0 { "Filter this folder" } else { "Filter all files" }, s.input, ui.FieldSpec { style: st }, |move q| Msg.Search(move q))
         }
     }
     v.row("columns", ui.Box { h: .Fixed(22.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
         if s.tab != 2 { v.on_click(.Sort) }
         label(mut v, if s.tab == 2 { "EXTENSION" } else if s.by_name { "NAME  ↑" } else { "NAME" }, 10.5, ui.FACE_SEMIBOLD, MUTED)
+        if s.query.len > 0 && w > 350.0 {
+            label(mut v, count_text(s.results.len()), 11.0, ui.FACE_MEDIUM, CORAL)
+        }
         v.space()
         label(mut v, if s.by_name { "SIZE" } else { "SIZE  ↓" }, 10.5, ui.FACE_SEMIBOLD, MUTED)
         right(mut v, "share", "Share", 54.0, MUTED)

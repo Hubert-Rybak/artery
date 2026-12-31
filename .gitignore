@@ -1,0 +1,8 @@
+.blood/
+build/
+dist/
+/artery
+/artery.exe
+/artery-bench
+/artery-bench.exe
+.DS_Store

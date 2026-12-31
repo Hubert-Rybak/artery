@@ -3,8 +3,8 @@ namespace artery
 @derive(Eq)
 pub enum Msg {
     Tick, Cancel, Scan, Reveal, Copy, Browse, Edit(str), Visit(str), Accept,
-    Expand(u64), Open(bdu.NodeId), Select(bdu.NodeId), Parent, Enclosing, Mode(u64),
-    Tab(u64), Search(str), Sort, Filter(u64), Group(u64), Bucket(u64), Clear, Scroll(f64)
+    Issues, Locate(bdu.NodeId), Expand(u64), Open(bdu.NodeId), Select(bdu.NodeId), Parent, Enclosing, Mode(u64),
+    Tab(u64), Search(str), ApplySearch(u64), Sort, Filter(u64), Group(u64), Bucket(u64), Clear, Scroll(f64)
 }
 
 pub const NONE: u64 = std.u64.MAX
@@ -21,7 +21,10 @@ pub struct State {
     ext: u64 = NONE
     group: u64 = NONE
     skip: u64 = NONE
+    take: u64 = NONE
     query: str = ""
+    input: str = ""
+    generation: u64 = 0
     by_name: bool = false
     results: Vec<bdu.NodeId> = []
     depths: Vec<u32> = []
@@ -34,6 +37,8 @@ pub struct State {
     busy: bool = false
     cancel: bool = false
     browse: bool = false
+    inspecting: bool = false
+    issues: Vec<bdu.NodeId> = []
     picking: bool = false
     load_dir: bool = false
     draft: str = ""
@@ -69,10 +74,36 @@ fn matches(s: State, id: bdu.NodeId) -> bool {
     let start = n.name_off.raw.to_u64()
     let raw = s.tree.names.bytes.view_range(start, start + n.name_len.to_u64())
     if raw.len < s.query.len { return false }
-    for i in 0..(raw.len - s.query.len + 1) {
-        if std.bytes.eq_ignore_ascii_case(raw, i, i + s.query.len, s.query) { return true }
+    let q: [u8] = s.query
+    let low = std.text.ascii_lower(q[0])
+    let high = std.text.ascii_upper(q[0])
+    let end = raw.len - q.len + 1
+    let i = 0u64
+    while i < end {
+        i = std.bytes.find_byte2(raw, i, end, low, high)
+        if i == end { break }
+        if q.len == 1 || std.bytes.eq_ignore_ascii_case(raw, i, i + q.len, s.query) { return true }
+        i += 1
     }
     false
+}
+
+/// Extending a search can only discard previous matches. Compact the
+/// already sorted IDs in place and preserve selection and sort order.
+fn apply_search(mut s: State) {
+    let narrow = s.input.len > s.query.len && s.input.starts_with(s.query) && s.depths.len() == 0
+    s.query = s.input.clone()
+    if !narrow { refresh(mut s); return }
+    let used = 0u64
+    for i in 0..s.results.len() {
+        let id = s.results[i]
+        if matches(s, id) {
+            if used != i { s.results[used] = id }
+            used += 1
+        }
+    }
+    s.results.truncate(used)
+    s.offset = 0.0
 }
 
 fn refresh(mut s: State) {
@@ -82,7 +113,8 @@ fn refresh(mut s: State) {
     if s.tab == 2 { return }
     if s.tab == 0 {
         let start = if s.skip == NONE { 0u64 } else { s.skip }
-        for i in start..s.folder.rows.len() {
+        let end = if s.take == NONE { s.folder.rows.len() } else { start + s.take }
+        for i in start..end {
             let id = s.folder.rows[i]
             if matches(s, id) { s.results.push(id) }
         }
@@ -100,8 +132,11 @@ fn refresh(mut s: State) {
 fn reset_filter(mut s: State) {
     s.ext = NONE
     s.skip = NONE
+    s.take = NONE
     s.group = NONE
     s.query = ""
+    s.input = ""
+    s.generation += 1
     s.by_name = false
 }
 
@@ -116,7 +151,16 @@ fn navigate(mut s: State, id: bdu.NodeId) {
     refresh(mut s)
 }
 
-fn update(mut s: State, move msg: Msg, mut _cmd: ui.Cmds<Msg>) {
+fn locate(mut s: State, id: bdu.NodeId) {
+    let parent = s.tree.nodes[id.raw.to_u64()].parent
+    navigate(mut s, parent)
+    s.selected = id
+    for i in 0..s.results.len() {
+        if s.results[i] == id { s.offset = i.to_f64(); break }
+    }
+}
+
+fn update(mut s: State, move msg: Msg, mut cmd: ui.Cmds<Msg>) {
     if s.busy {
         if msg is .Cancel { s.cancel = true }
         return
@@ -126,8 +170,9 @@ fn update(mut s: State, move msg: Msg, mut _cmd: ui.Cmds<Msg>) {
     match move msg {
         .Tick => {}
         .Cancel => {
-            if s.picking { s.picking = false }
-            else if s.query.len > 0 || s.group != NONE || s.ext != NONE {
+            if s.inspecting { s.inspecting = false }
+            else if s.picking { s.picking = false }
+            else if s.input.len > 0 || s.query.len > 0 || s.group != NONE || s.ext != NONE {
                 reset_filter(mut s)
                 refresh(mut s)
             } else { s.selected = s.current }
@@ -143,14 +188,9 @@ fn update(mut s: State, move msg: Msg, mut _cmd: ui.Cmds<Msg>) {
         .Open(id) => navigate(mut s, id)
         .Select(id) => s.selected = id
         .Parent => { let up = s.tree.nodes[s.current.raw.to_u64()].parent; navigate(mut s, up) }
-        .Enclosing => {
-            let item = s.selected
-            let up = s.tree.nodes[item.raw.to_u64()].parent; navigate(mut s, up)
-            s.selected = item
-            for i in 0..s.results.len() {
-                if s.results[i] == item { s.offset = i.to_f64(); break }
-            }
-        }
+        .Enclosing => { let id = s.selected; locate(mut s, id) }
+        .Issues => list_issues(mut s)
+        .Locate(id) => { s.inspecting = false; locate(mut s, id) }
         .Mode(i) => {
             if s.apparent != (i == 1) {
                 s.apparent = i == 1
@@ -158,7 +198,14 @@ fn update(mut s: State, move msg: Msg, mut _cmd: ui.Cmds<Msg>) {
             }
         }
         .Tab(i) => { s.tab = i; reset_filter(mut s); refresh(mut s) }
-        .Search(q) => { s.query = move q; refresh(mut s) }
+        .Search(q) => {
+            s.input = move q
+            s.generation += 1
+            let count = if s.tab == 0 { s.folder.rows.len() } else { s.folder.files.len() }
+            if count > 25000 { cmd.after(std.time.millis(90), .ApplySearch(s.generation)) }
+            else { apply_search(mut s) }
+        }
+        .ApplySearch(generation) => if generation == s.generation { apply_search(mut s) }
         .Sort => { s.by_name = !s.by_name; refresh(mut s) }
         .Filter(k) => { reset_filter(mut s); s.tab = 1; s.ext = k; refresh(mut s) }
         .Bucket(i) => {
@@ -168,6 +215,7 @@ fn update(mut s: State, move msg: Msg, mut _cmd: ui.Cmds<Msg>) {
             s.tab = 0
             s.group = tile.group
             s.skip = tile.skip
+            if tile.range { s.take = tile.rest }
             refresh(mut s)
         }
         .Group(g) => {
@@ -177,7 +225,7 @@ fn update(mut s: State, move msg: Msg, mut _cmd: ui.Cmds<Msg>) {
             refresh(mut s)
         }
         .Clear => { reset_filter(mut s); s.tab = 0; refresh(mut s) }
-        .Scroll(p) => if s.picking { s.picker_offset = p } else { s.offset = p }
+        .Scroll(p) => if s.picking || s.inspecting { s.picker_offset = p } else { s.offset = p }
     }
 }
 

@@ -80,6 +80,7 @@ fn scan(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs { ui
             s.idx = move idx
             s.folder = move folder
             s.atlas = move atlas
+            s.issues.clear()
             s.current = bdu.ROOT_ID
             s.selected = bdu.ROOT_ID
             s.tab = 0

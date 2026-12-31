@@ -99,3 +99,18 @@ fn pct(n: u64, total: u64) -> str {
     let tenths = if total > 0 { bdu.scale_ratio(n, total, 1000, true) } else { 0u64 }
     "${tenths / 10}.${tenths % 10}%"
 }
+
+fn count_text(n: u64) -> str {
+    let digits = "${n}"
+    if n < 1000 { return digits }
+    let text = std.bytes.Bytes.with_capacity(27)
+    for i in 0..digits.len {
+        if i > 0 && (digits.len - i) % 3 == 0 { text.push_byte(44) }
+        text.push_str_range(digits, i, 1)
+    }
+    text.into_str_lossy()
+}
+
+fn quantity(n: u64, single: str, many: str) -> str {
+    if n == 1 { "1 ${single}" } else { "${count_text(n)} ${many}" }
+}

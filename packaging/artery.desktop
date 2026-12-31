@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Artery
+GenericName=Disk Usage Analyzer
+Comment=Following paths through your filesystem
+Exec=artery %f
+TryExec=artery
+Icon=artery
+Terminal=false
+Categories=Utility;Filesystem;
+Keywords=storage;disk;treemap;size;folders;
+MimeType=inode/directory;

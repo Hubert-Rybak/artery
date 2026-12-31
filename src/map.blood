@@ -11,6 +11,7 @@ pub struct Tile {
     end: u64 = 0
     rest: u64 = 0
     skip: u64 = 0
+    range: bool = false
 }
 
 pub struct Atlas {
@@ -62,6 +63,22 @@ fn append_level(mut a: Atlas, t: bdu.Tree, idx: Index, dominant: Vec<u8>, rows: 
         run.sort_unstable_by(|x: Tile, y: Tile| -> std.Ordering {
             if x.weight > y.weight { .Less } else if x.weight < y.weight { .Greater } else { x.id.raw.cmp(y.id.raw) }
         })
+    }
+    // When the whole level would be one aggregate, allow drilling into
+    // ranges of the size ranking instead of displaying one giant button.
+    if a.tiles.len() == start + 1 && a.tiles[start].rest >= 16 && budget >= 16 {
+        let single = a.tiles[start]
+        a.tiles.truncate(start)
+        let step = (single.rest + 15) / 16
+        let first = 0u64
+        while first < single.rest {
+            let last = if first + step > single.rest { single.rest } else { first + step }
+            let mass = 0.0f64
+            for j in first..last { mass += t.bytes_of(rows[j], apparent).to_f64() }
+            a.tiles.push(Tile { id: parent, weight: mass, group: single.group,
+                skip: first, rest: last - first, range: true })
+            first = last
+        }
     }
     let end = a.tiles.len()
     if depth < 3 {
