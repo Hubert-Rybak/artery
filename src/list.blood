@@ -85,7 +85,7 @@ fn table_row(mut v: ui.View<Msg>, s: State, i: u64, w: f32, total: u64, mut hove
         row_title(mut v, text, false, room - 70.0, INK)
         right(mut v, "count", count_text(s.folder.types[i].count), 65.0, MUTED)
     } else {
-        let issue = flags.has(bdu.FLAG_READ_ERR) || !(flags.exclude() is .None)
+        let issue = flags.has(bdu.FLAG_READ_ERR) || !(flags.exclude() is .None) || contains_skipped(s.tree, s.idx, id)
         let title = if issue { "!  ${text}" } else if flags.kind() is .Symlink { "↗  ${text}" }
             else if flags.has(bdu.FLAG_HARDLINK) { "=  ${text}" } else { text.clone() }
         row_title(mut v, title, dir, room, if issue { CORAL } else { INK })

@@ -48,6 +48,10 @@ fn request_delete(mut s: State) {
         s.status = "Choose a scanned subfolder with a readable path."
         return
     }
+    if contains_skipped(s.tree, s.idx, s.selected) {
+        s.status = "Cannot delete. Some items were unreadable or excluded."
+        return
+    }
     s.location = ui.TextField { value: path, read_only: true }
     s.removal = .Confirm(s.selected)
 }

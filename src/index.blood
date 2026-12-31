@@ -48,11 +48,35 @@ pub struct Index {
     ext: Vec<u32> = []
     labels: Vec<str> = []
     colors: Vec<u64> = []
+    incomplete: Vec<u8> = []
+}
+
+/// Mark ancestors of skipped entries once on the worker, so checking a
+/// selection never has to traverse a large folder on the UI thread.
+fn incomplete_branches(t: bdu.Tree) -> Vec<u8> {
+    if t.error_count == 0 && t.excluded_count == 0 { return [] }
+    let marked = Vec.filled<u8>(t.dirs.len(), 0)
+    for node in t.nodes {
+        if !node.flags.has(bdu.FLAG_READ_ERR) && node.flags.exclude() is .None { continue }
+        let parent = node.parent
+        while parent != bdu.ROOT_ID {
+            let dir = t.nodes[parent.raw.to_u64()]
+            let i = dir.aux.to_u64()
+            if marked[i] != 0 { break }
+            marked[i] = 1
+            parent = dir.parent
+        }
+    }
+    marked
+}
+
+fn contains_skipped(t: bdu.Tree, idx: Index, id: bdu.NodeId) -> bool {
+    idx.incomplete.len() > 0 && t.is_dir(id) && idx.incomplete[t.nodes[id.raw.to_u64()].aux.to_u64()] != 0
 }
 
 pub fn index_tree(t: bdu.Tree) -> Index {
     let table: std.Map<str, u32> = std.Map.new()
-    let idx = Index { ext: Vec.with_capacity(t.nodes.len()) }
+    let idx = Index { ext: Vec.with_capacity(t.nodes.len()), incomplete: incomplete_branches(t) }
     let tags: [u64; 256] = [0u64; 256]
     let keys: [u32; 256] = [0u32; 256]
     for n in t.nodes {

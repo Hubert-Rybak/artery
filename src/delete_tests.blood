@@ -37,6 +37,43 @@ test "only a confirmed, complete folder inside the scan can be deleted" {
     }
 }
 
+test "a skipped descendant blocks confirmation for its ancestors but leaves siblings available" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all(tmp.join("parent/nested")?)?
+        std.sys.Fs.make_dir_all(tmp.join("other")?)?
+        std.sys.write_text(tmp.join("parent/nested/file")?, "sample")?
+        let s = read_fixture(tmp.path())
+        assert s.idx.incomplete.len() == 0
+        let file = s.folder.files[0]
+        let nested = s.tree.nodes[file.raw.to_u64()].parent
+        let parent = s.tree.nodes[nested.raw.to_u64()].parent
+        let other = if s.results[0] == parent { s.results[1] } else { s.results[0] }
+        // Simulate each outcome even when running with administrator rights.
+        for i in 0..2u64 {
+            s.tree.error_count = i
+            s.tree.excluded_count = 1 - i
+            s.tree.nodes[file.raw.to_u64()].flags = if i == 0 { bdu.pack_flags(.File, .OtherFs, 0) }
+                else { bdu.pack_flags(.File, .None, bdu.FLAG_READ_ERR) }
+            s.idx = index_tree(s.tree)
+            for id in [nested, parent] {
+                assert contains_skipped(s.tree, s.idx, id)
+                action(mut s, .Select(id))
+                action(mut s, .AskDelete)
+                assert s.removal is .Idle && s.status.len > 0
+                assert attempt(s.tree, id).1 == 0
+            }
+            action(mut s, .Select(other))
+            action(mut s, .AskDelete)
+            assert s.removal == Removal.Confirm(other)
+            action(mut s, .Cancel)
+        }
+        assert std.sys.Fs.exists(tmp.join("parent/nested/file")?)? && std.sys.Fs.exists(tmp.join("other")?)?
+    }
+}
+
 test "unscanned and changed entries stop before any removal" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
         walk.DarwinBulkSys, std.tasks.Tasks = std.tasks.PoolTasks } {

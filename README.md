@@ -71,7 +71,9 @@ Area compares the sizes of positive-sized entries. The current directory’s own
 2. Choose **Delete**, press the Delete key, or open **Details** and choose **Delete folder…**.
 3. Review the full path, size and item count. Choose **Cancel** or press Escape to back out. Choose **Delete permanently** to proceed.
 
-Artery protects the scan root and individual files. It checks folder and file identities against the scan, refuses incomplete subtrees and removes symbolic links without following their targets. A changed folder or a permissions error can stop removal. Deletion is not atomic. If it stops partway through, items already removed stay deleted. Artery reports the outcome and rescans the original location.
+Artery protects the scan root and individual files. A red **!** marks unreadable or excluded items and folders containing them. Artery refuses to delete those folders. Click the error and exclusion count in the status bar to see the affected paths.
+
+Artery checks folder and file identities against the scan and removes symbolic links without following their targets. A changed folder or a permissions error can stop removal. Deletion is not atomic. If it stops partway through, items already removed stay deleted. Artery reports the outcome and rescans the original location.
 
 ## How Artery counts space
 
