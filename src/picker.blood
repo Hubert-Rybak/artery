@@ -49,10 +49,10 @@ fn shortcut(mut v: ui.View<Msg>, i: u64, title: str, path: str, width: f32, icon
         v.on_click(.Start(path.clone()))
         v.describe_click_label("Scan ${path}")
         glyph(mut v, "icon", icon, BLUE)
-        let text = fit(mut v, title, width * 0.34, 14.0, ui.FACE_SEMIBOLD)
+        let text = fit(mut v, title, (width - 166.0) * 0.36, 14.0, ui.FACE_SEMIBOLD)
         label(mut v, text, 14.0, ui.FACE_SEMIBOLD, INK)
         v.space()
-        let folder = fit(mut v, bdu.human_sanitize_str(path), width * 0.46, 13.0, ui.FACE_REGULAR, true)
+        let folder = fit(mut v, bdu.human_sanitize_str(path), (width - 166.0) * 0.64, 13.0, ui.FACE_REGULAR, true)
         label(mut v, folder, 13.0, ui.FACE_REGULAR, MUTED)
         label(mut v, "›", 20.0, ui.FACE_MEDIUM, BLUE)
     }

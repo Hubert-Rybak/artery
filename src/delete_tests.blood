@@ -1,9 +1,12 @@
 namespace artery
 
 fn attempt(t: bdu.Tree, id: bdu.NodeId) -> (str, u64) needs { std.os.Libc } {
-    let count = std.sync.Atomic.new<u64>(0)
+    let count = RemovalProgress.new()
     let err = remove_folder(t, id, count)
-    (err, std.sync.Atomic.into_inner<u64>(move count))
+    let (checked, removed) = RemovalProgress.finish(move count)
+    assert checked >= removed
+    if err.len == 0 { assert checked == removed }
+    (err, removed)
 }
 
 test "only a confirmed, complete folder inside the scan can be deleted" {

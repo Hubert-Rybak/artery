@@ -153,3 +153,41 @@ test "collapsing a branch or changing the sort cannot leave a hidden child selec
         assert s.removal is .Idle
     }
 }
+
+test "a failed direct launch offers both the original path and all mounted drives" {
+    let path = if std.os.windows() { "C:\\missing" } else { "/missing" }
+    let s = start_state(".", ".", path)
+    assert !s.reload_volumes && s.pending
+    s.pending = false
+    s.status = "Cannot scan this folder."
+    s.picker_offset = 100.0
+    return_to_chooser(mut s)
+    assert s.reload_volumes && s.choosing && s.draft == path
+    assert s.picker_offset == 0.0 && s.status.len > 0
+    action(mut s, .Edit("."))
+    action(mut s, .Accept)
+    assert s.pending && !s.choosing && s.path == "."
+}
+
+test "refresh after removal follows path components back to the surviving parent" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all(tmp.join("a")?)?
+        std.sys.Fs.make_dir_all(tmp.join("alpha/child")?)?
+        let before = read_fixture(tmp.path())
+        let parent = if before.tree.name_of(before.folder.rows[0]) == "alpha" { before.folder.rows[0] } else { before.folder.rows[1] }
+        let (a, b) = span(before.tree, parent)
+        assert before.tree.name_of(parent) == "alpha" && b == a + 1
+        let child = before.tree.children[a]
+        let path = before.tree.path_of(child)
+        let removed = attempt(before.tree, child)
+        assert removed.0.len == 0 && removed.1 == 1
+        let after = read_fixture(tmp.path())
+        after.return_path = path
+        restore_folder(mut after)
+        assert after.tree.name_of(after.current) == "alpha"
+        assert after.selected == after.current && after.results.len() == 0
+    }
+}

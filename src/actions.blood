@@ -53,6 +53,7 @@ pub struct State {
     removal: Removal = .Idle
     deletion_notice: str = ""
     return_path: str = ""
+    checked: u64 = 0
     removed: u64 = 0
     removing_total: u64 = 0
     deleting_path: str = ""

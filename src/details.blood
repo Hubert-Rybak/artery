@@ -117,9 +117,11 @@ fn removal_view(mut v: ui.View<Msg>, s: State) {
         label(mut v, phase, 20.0, ui.FACE_SEMIBOLD, INK)
         let path = fit(mut v, s.deleting_path, w - 80.0, 14.0, ui.FACE_MEDIUM, true)
         label(mut v, path, 14.0, ui.FACE_MEDIUM, MUTED)
-        if s.removed > 0 && s.removing_total > 0 {
-            ui.kit.progress_bar(mut v, "progress", s.removed.to_f32() / s.removing_total.to_f32(), 360.0, .Light)
-            label(mut v, "${count_text(s.removed)} of ${count_text(s.removing_total)} removed", 13.0, ui.FACE_MEDIUM, MUTED)
+        if s.removing_total > 0 {
+            let count = if s.removed == 0 { s.checked } else { s.removed }
+            let verb = if s.removed == 0 { "checked" } else { "removed" }
+            ui.kit.progress_bar(mut v, "progress", count.to_f32() / s.removing_total.to_f32(), 360.0, .Light)
+            label(mut v, "${count_text(count)} of ${count_text(s.removing_total)} ${verb}", 13.0, ui.FACE_MEDIUM, MUTED)
         }
     }
 }

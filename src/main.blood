@@ -100,10 +100,20 @@ fn scan(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs { ui
         s.status = if s.status.len > 0 { "${s.deletion_notice}  ${s.status}" } else { s.deletion_notice.clone() }
         s.deletion_notice = ""
     }
+    if s.tree.root_path.len == 0 && live { return_to_chooser(mut s) }
     s.return_path = ""
     s.cancel = false
     r.invalidate_all()
     live
+}
+
+/// A direct launch can fail before the chooser has ever been on screen.
+/// Let the user correct the path or pick a mounted drive without restarting.
+fn return_to_chooser(mut s: State) {
+    s.choosing = true
+    s.draft = s.path.clone()
+    s.reload_volumes = true
+    s.picker_offset = 0.0
 }
 
 /// After deleting the zoomed folder return to its surviving parent. Match
@@ -129,7 +139,7 @@ fn restore_folder(mut s: State) {
     if dir != bdu.ROOT_ID { navigate(mut s, dir) }
 }
 
-fn delete_job(t: bdu.Tree, id: bdu.NodeId, progress: std.sync.Atomic<u64>, ready: std.sync.WaitFlag) -> str needs { std.os.Libc } {
+fn delete_job(t: bdu.Tree, id: bdu.NodeId, progress: RemovalProgress, ready: std.sync.WaitFlag) -> str needs { std.os.Libc } {
     defer ready.notify_all()
     remove_folder(t, id, progress)
 }
@@ -145,6 +155,7 @@ fn delete_selected(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, id: bdu
     s.removal = .Running
     s.deleting_path = s.location.value.clone()
     s.removing_total = s.tree.items_of(id) + 1
+    s.checked = 0
     s.removed = 0
     s.details = false
     s.path = s.tree.root_path.clone()
@@ -163,20 +174,21 @@ fn delete_selected(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, id: bdu
     s.selected = bdu.ROOT_ID
     s.current = bdu.ROOT_ID
     reset_filter(mut s)
-    let progress = std.sync.Atomic.new<u64>(0)
+    let progress = RemovalProgress.new()
     let ready = std.sync.WaitFlag.new()
     let live = true
     let error = scope {
         let job = fork { delete_job(old, id, progress, ready) }
         while !ready.is_set() {
-            s.removed = progress.load(.Relaxed)
+            s.checked = progress.checked.load(.Relaxed)
+            s.removed = progress.removed.load(.Relaxed)
             r.invalidate_all()
             if !turn(mut r, mut s) { live = false; break }
         }
         std.tasks.Task.join_ok(move job)
     }
     std.sync.WaitFlag.close(move ready)
-    let removed = std.sync.Atomic.into_inner<u64>(move progress)
+    let (_, removed) = RemovalProgress.finish(move progress)
     s.removal = .Idle
     s.deletion_notice = if error.len == 0 { "Folder deleted permanently." }
         else if removed > 0 { "Partial deletion. ${count_text(removed)} removed. ${error}." }
@@ -201,7 +213,8 @@ pub fn main() -> u8 {
         std.tasks.Tasks = std.tasks.PoolTasks, ui.WindowHost
     } {
         let args = std.os.args()
-        let home = std.sys.Env.var("HOME") ?? std.sys.Env.var("USERPROFILE") ?? "."
+        let home = if std.os.windows() { std.sys.Env.var("USERPROFILE") ?? std.sys.Env.var("HOME") ?? "." }
+            else { std.sys.Env.var("HOME") ?? "." }
         let cwd = std.sys.cwd() ?? "."
         let s = start_state(home, cwd, args.get(0) ?? "")
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
