@@ -1,5 +1,7 @@
 namespace artery
 
+fn suffix(name: [u8]) -> str { fold_suffix(suffix_bytes(name)) }
+
 test "suffixes use the final dot and fold ASCII without damaging UTF-8" {
     assert suffix("recording.MP4") == "mp4"
     assert suffix(".config") == ""
@@ -142,8 +144,23 @@ test "hard links count once and a symlink loop is not traversed" {
         std.os.symlink(tmp.path(), tmp.join("loop")?)?
         let s = read_fixture(tmp.path())
         assert s.tree.file_count == 2 && s.tree.symlink_count == 1
+        assert s.folder.files.len() == 2 && s.folder.links == 1
+        assert s.folder.types.len() == 1 && s.folder.types[0].bytes == 32768
         assert s.tree.dir_count == 1
         assert s.tree.nodes[0].asize >= 32768 && s.tree.nodes[0].asize < 65536
+        action(mut s, .Tab(1))
+        assert s.results.len() == 2
+        let alias = s.results[1]
+        assert s.tree.bytes_of(alias, true) == 0
+        assert s.tree.nodes[alias.raw.to_u64()].flags.has(bdu.FLAG_HARDLINK)
+        action(mut s, .Select(alias))
+        action(mut s, .Details)
+        assert s.details && s.location.read_only && s.location.value == s.tree.path_of(alias)
+        assert description(s, alias).ends_with("2 hard links")
+        action(mut s, .Selection(0, 3))
+        assert s.location.selection.caret == 3
+        action(mut s, .Cancel)
+        assert !s.details && s.selected == alias
     }
 }
 
@@ -205,4 +222,26 @@ test "counts are grouped for large scans and use singular labels" {
     assert count_text(1234567) == "1,234,567"
     assert quantity(1, "folder", "folders") == "1 folder"
     assert quantity(0, "file", "files") == "0 files"
+    assert exact(1) == "1 byte"
+    assert exact(999) == "999 bytes"
+    assert exact(4096).ends_with("4,096 bytes")
+}
+
+test "suffix cache collisions and long or non-ASCII names retain distinct IDs" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        // The short suffixes ay and bb share the same direct-mapped slot.
+        let files: [str; 8] = ["A.ay", "B.BB", "C.AY", "D.bb", "e.abcdefgh", "f.abcdefgi", "g.Ż", ".env"]
+        for file in files { std.sys.write_text(tmp.join(file)?, "x")? }
+        let s = read_fixture(tmp.path())
+        assert s.folder.types.len() == 6
+        for id in s.folder.files {
+            let key = s.idx.ext[id.raw.to_u64()].to_u64()
+            assert s.idx.labels[key] == suffix(s.tree.name_of(id))
+        }
+        assert s.idx.labels[s.folder.types[0].key] == "ay"
+        assert s.idx.labels[s.folder.types[1].key] == "bb"
+    }
 }

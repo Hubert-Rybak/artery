@@ -8,11 +8,13 @@ fn ext_label(s: State, key: u64) -> str {
 fn table_row(mut v: ui.View<Msg>, s: State, i: u64, w: f32, mut hover: bdu.NodeId) {
     let types = s.tab == 2
     let id = if types { s.current } else { s.results[i] }
+    let flags = s.tree.nodes[id.raw.to_u64()].flags
     let dir = !types && s.tree.is_dir(id)
     let k = if types { s.folder.types[i].key } else if dir { 0u64 } else { s.idx.ext[id.raw.to_u64()].to_u64() }
     let bytes = if types { s.folder.types[i].bytes } else { s.tree.bytes_of(id, s.apparent) }
     let total = s.tree.bytes_of(s.current, s.apparent)
-    let color = if dir { CORAL } else { PALETTE[s.idx.colors[k]] }
+    let color = if dir { CORAL } else if types { PALETTE[s.idx.colors[k]] }
+        else { PALETTE[category(s.tree, s.idx, s.folder.dominant, id)] }
     let text = if types { ext_label(s, k) } else { name(s.tree, id) }
     let active = !types && id == s.selected
     let row = v.style(ui.Style {
@@ -44,10 +46,14 @@ fn table_row(mut v: ui.View<Msg>, s: State, i: u64, w: f32, mut hover: bdu.NodeI
         label(mut v, title, 13.0, ui.FACE_MEDIUM, INK)
         if types {
             label(mut v, quantity(s.folder.types[i].count, "file", "files"), 11.0, ui.FACE_REGULAR, MUTED)
-        } else if s.tree.nodes[id.raw.to_u64()].flags.has(bdu.FLAG_READ_ERR) {
+        } else if flags.has(bdu.FLAG_READ_ERR) {
             label(mut v, "Read error", 11.0, ui.FACE_MEDIUM, CORAL)
-        } else if !(s.tree.nodes[id.raw.to_u64()].flags.exclude() is .None) {
-            label(mut v, "Excluded", 11.0, ui.FACE_MEDIUM, MUTED)
+        } else if !(flags.exclude() is .None) {
+            label(mut v, issue_label(flags), 11.0, ui.FACE_MEDIUM, MUTED)
+        } else if flags.kind() is .Symlink {
+            label(mut v, "Symbolic link", 11.0, ui.FACE_MEDIUM, MUTED)
+        } else if flags.has(bdu.FLAG_HARDLINK) {
+            label(mut v, "Hard link", 11.0, ui.FACE_MEDIUM, MUTED)
         } else {
             v.stack("share", ui.Box { w: .Fixed(bar_w), h: .Fixed(3.0) }) { mut v =>
                 block(mut v, "rail", bar_w, 3.0, 1.5, LINE)
@@ -57,7 +63,7 @@ fn table_row(mut v: ui.View<Msg>, s: State, i: u64, w: f32, mut hover: bdu.NodeI
         }
     }
     right(mut v, "bytes", human(bytes), 80.0, INK)
-    right(mut v, "percent", pct(bytes, total), 54.0, MUTED)
+    right(mut v, "percent", if bytes > total { "—" } else { pct(bytes, total) }, 54.0, MUTED)
     v.end(move g)
 }
 

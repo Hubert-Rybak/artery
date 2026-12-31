@@ -18,15 +18,30 @@ pub fn family(ext: str) -> u64 {
     }
 }
 
-pub fn suffix(raw: [u8]) -> str {
+fn suffix_bytes(raw: [u8]) -> [u8] {
     let i = raw.len
     while i > 1 {
         i -= 1
-        if raw[i] == 46u8 {
-            return std.text.ascii_lower_str(std.text.from_utf8_lossy(raw[i + 1..raw.len]))
-        }
+        if raw[i] == 46u8 { return raw[i + 1..raw.len] }
     }
-    ""
+    raw[raw.len..raw.len]
+}
+
+fn fold_suffix(raw: [u8]) -> str {
+    std.text.ascii_lower_str(std.text.from_utf8_lossy(raw))
+}
+
+/// Most suffixes repeat thousands of times. Pack up to seven ASCII bytes
+/// after a sentinel and compare the entire key on every cache hit. A miss,
+/// a longer suffix or a non-ASCII byte always goes through the full table.
+@inline fn short_suffix(raw: [u8]) -> u64 {
+    if raw.len > 7 { return 0 }
+    let tag = 1u64
+    for b in raw {
+        if b >= 128 { return 0 }
+        tag = (tag << 8u64) | std.text.ascii_lower(b).to_u64()
+    }
+    tag
 }
 
 pub struct Index {
@@ -38,16 +53,24 @@ pub struct Index {
 pub fn index_tree(t: bdu.Tree) -> Index {
     let table: std.Map<str, u32> = std.Map.new()
     let idx = Index { ext: Vec.with_capacity(t.nodes.len()) }
+    let tags: [u64; 256] = [0u64; 256]
+    let keys: [u32; 256] = [0u32; 256]
     for n in t.nodes {
         if n.flags.kind() is .Dir { idx.ext.push(0); continue }
         let start = n.name_off.raw.to_u64()
-        let ext = suffix(t.names.bytes.view_range(start, start + n.name_len.to_u64()))
+        let name = t.names.bytes.view_range(start, start + n.name_len.to_u64())
+        let raw = suffix_bytes(name)
+        let tag = short_suffix(raw)
+        let slot = tag.wrapping_mul(0x9e3779b97f4a7c15u64) >> 56u64
+        if tag != 0 && tags[slot] == tag { idx.ext.push(keys[slot]); continue }
+        let ext = fold_suffix(raw)
         let key = table.get_str(ext) ?? idx.labels.len().to_u32()
         if key.to_u64() == idx.labels.len() {
             table.insert_str_view(ext, key)
             idx.colors.push(family(ext))
             idx.labels.push(move ext)
         }
+        if tag != 0 { tags[slot] = tag; keys[slot] = key }
         idx.ext.push(key)
     }
     idx
@@ -75,6 +98,7 @@ pub struct Folder {
     files: Vec<bdu.NodeId> = []
     types: Vec<TypeTotal> = []
     folders: u64 = 0
+    links: u64 = 0
     dominant: Vec<u8> = []
     ranked: bool = false
     palette: [u64; 8] = [0u64; 8]
@@ -96,6 +120,7 @@ fn frame(t: bdu.Tree, id: bdu.NodeId) -> Frame {
 /// directory stack, including for pathological chains of tiny directories.
 pub fn folder(t: bdu.Tree, idx: Index, root: bdu.NodeId, apparent: bool) -> Folder {
     let f = Folder { rows: children(t, root) }
+    if root == bdu.ROOT_ID { f.files.reserve(t.file_count) }
     t.sort_ids(mut f.rows, if apparent { .Apparent } else { .Size }, .Desc, false)
     let totals: Vec<TypeTotal> = Vec.with_capacity(idx.labels.len())
     for i in 0..idx.labels.len() { totals.push(TypeTotal { key: i }) }
@@ -117,12 +142,16 @@ pub fn folder(t: bdu.Tree, idx: Index, root: bdu.NodeId, apparent: bool) -> Fold
         }
         let id = t.children[cur.next]
         cur.next += 1
-        if t.is_dir(id) {
+        let flags = t.nodes[id.raw.to_u64()].flags
+        if !(flags.exclude() is .None) { continue }
+        if flags.kind() is .Dir {
             stack.push(move cur)
             cur = frame(t, id)
             f.folders += 1
             continue
         }
+        if flags.kind() is .Symlink { f.links += 1; continue }
+        if !(flags.kind() is .File) { continue }
         f.files.push(id)
         let key = idx.ext[id.raw.to_u64()].to_u64()
         let size = t.bytes_of(id, apparent)
@@ -133,7 +162,7 @@ pub fn folder(t: bdu.Tree, idx: Index, root: bdu.NodeId, apparent: bool) -> Fold
     }
     for row in totals { if row.count > 0 { f.types.push(row) } }
     f.types.sort_unstable_by(|a: TypeTotal, b: TypeTotal| -> std.Ordering {
-        if a.bytes == b.bytes { a.key.cmp(b.key) } else { b.bytes.cmp(a.bytes) }
+        if a.bytes == b.bytes { idx.labels[a.key].cmp(idx.labels[b.key]) } else { b.bytes.cmp(a.bytes) }
     })
     f
 }

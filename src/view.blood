@@ -25,8 +25,11 @@ fn stats(mut v: ui.View<Msg>, s: State, w: f32) {
         block(mut v, "sep", 1.0, 24.0, 0.0, LINE)
         label(mut v, quantity(s.folder.files.len(), "file", "files"), 14.0, ui.FACE_MEDIUM, MUTED)
         label(mut v, quantity(s.folder.folders, "folder", "folders"), 14.0, ui.FACE_MEDIUM, MUTED)
+        if s.folder.links > 0 && w > 890.0 {
+            label(mut v, quantity(s.folder.links, "link", "links"), 14.0, ui.FACE_MEDIUM, MUTED)
+        }
         v.space()
-        if w > 950.0 && s.tree.root_path.len != 0 {
+        if w > 950.0 && (w > 1100.0 || s.folder.links == 0) && s.tree.root_path.len != 0 {
             block(mut v, "done", 7.0, 7.0, 3.5, 0x56cfac)
             label(mut v, "Scanned in ${count_text(s.elapsed)} ms", 12.0, ui.FACE_REGULAR, MUTED)
         }
@@ -38,26 +41,30 @@ fn stats(mut v: ui.View<Msg>, s: State, w: f32) {
 fn footer(mut v: ui.View<Msg>, s: State, w: f32, hover: bdu.NodeId) {
     let id = if hover == s.current { s.selected } else { hover }
     let path = s.tree.path_of(id)
-    let selected = s.selected != s.current
+    let enclosing = s.selected != s.current && s.tree.nodes[s.selected.raw.to_u64()].parent != s.current
+    let issues = s.tree.error_count + s.tree.excluded_count > 0
+    let room = w - 365.0 - (if issues { 195.0 } else { 0.0 }) - (if enclosing { 118.0 } else { 0.0 })
     v.row("footer", ui.Box { h: .Fixed(36.0), align: .Center, gap: 10.0 }) { mut v =>
         if s.status.len > 0 {
-            label(mut v, s.status, 13.0, ui.FACE_MEDIUM, CORAL)
+            let t = fit(mut v, s.status, room + 90.0, 13.0, ui.FACE_MEDIUM)
+            label(mut v, t, 13.0, ui.FACE_MEDIUM, CORAL)
         } else {
             if s.tree.is_dir(id) { folder_icon(mut v, MUTED) }
-            else { block(mut v, "dot", 9.0, 9.0, 3.0, PALETTE[s.idx.colors[s.idx.ext[id.raw.to_u64()].to_u64()]]) }
-            let t = fit(mut v, bdu.human_sanitize_str(path), w - 495.0, 12.0, ui.FACE_MEDIUM)
+            else { block(mut v, "dot", 9.0, 9.0, 3.0, PALETTE[category(s.tree, s.idx, s.folder.dominant, id)]) }
+            let t = fit(mut v, bdu.human_sanitize_str(path), room, 12.0, ui.FACE_MEDIUM)
             label(mut v, t, 12.0, ui.FACE_MEDIUM, MUTED)
             if id != s.current { label(mut v, human(s.tree.bytes_of(id, s.apparent)), 12.0, ui.FACE_SEMIBOLD, INK) }
         }
         v.space()
-        if s.tree.error_count + s.tree.excluded_count > 0 {
+        if issues {
             let errors = quantity(s.tree.error_count, "error", "errors")
             small(mut v, "issues", "${errors} · ${s.tree.excluded_count} excluded", .Issues)
         }
-        if selected && s.tree.nodes[s.selected.raw.to_u64()].parent != s.current {
+        if enclosing {
             small(mut v, "enclosing", "Show in folder", .Enclosing)
         }
         if s.tree.root_path.len > 0 {
+            small(mut v, "details", "Details", .Details)
             small(mut v, "reveal", "Reveal", .Reveal)
             small(mut v, "copy", "Copy path", .Copy)
         }
@@ -130,6 +137,7 @@ fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
     else if w < 700.0 || h < 385.0 {
         label(mut v, "Enlarge the window to view the scan.", 14.0, ui.FACE_REGULAR, MUTED)
     } else if s.inspecting { issues_view(mut v, s, w, h) }
+    else if s.details { details_view(mut v, s, w) }
     else {
         header(mut v, s, w)
         stats(mut v, s, w)
@@ -144,6 +152,8 @@ fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
         if s.tree.root_path.len > 0 { v.key(.F { n: 5 }, ui.Mods {}, .Scan) }
         v.key(.Char { ch: 'o' }, ui.Mods { ctrl: true }, .Browse)
         v.key(.Char { ch: 'o' }, ui.Mods { cmd: true }, .Browse)
+        v.key(.Char { ch: 'i' }, ui.Mods { ctrl: true }, .Details)
+        v.key(.Char { ch: 'i' }, ui.Mods { cmd: true }, .Details)
         v.key(.Up, ui.Mods { opt: true }, .Parent)
     }
     v.end(move root)

@@ -1,0 +1,85 @@
+namespace artery
+
+/// The scanner stores timestamps in seconds, with a different auxiliary
+/// record for directories and hard links. Don't multiply out-of-range dates.
+fn modified(t: bdu.Tree, id: bdu.NodeId) -> str {
+    let n = t.nodes[id.raw.to_u64()]
+    if n.flags.has(bdu.FLAG_READ_ERR) || !(n.flags.exclude() is .None) { return "Unavailable" }
+    let sec = if t.is_dir(id) { t.dirs[n.aux.to_u64()].mtime }
+        else if n.flags.has(bdu.FLAG_HARDLINK) { t.hl.recs[n.aux.to_u64()].mtime }
+        else { n.aux.to_i64() }
+    if sec <= 0 || sec > 9223372036 { return "Unavailable" }
+    let timestamp = std.time.Timestamp { ns: sec * 1000000000 }
+    let utc = std.time.format_datetime_utc(std.time.utc(timestamp))
+    "${utc[0..10]}  ${utc[11..19]} UTC"
+}
+
+fn detail_line(mut v: ui.View<Msg>, key: str, title: str, value: str, w: f32) {
+    v.row(key, ui.Box { h: .Fixed(32.0), align: .Center, gap: 12.0 }) { mut v =>
+        let st = font(mut v, 13.0, ui.FACE_MEDIUM, MUTED)
+        v.text_box("title", title, .Fixed(116.0), .Hug, st)
+        let text = fit(mut v, value, w - 184.0, 14.0, ui.FACE_MEDIUM)
+        label(mut v, text, 14.0, ui.FACE_MEDIUM, INK)
+    }
+}
+
+fn description(s: State, id: bdu.NodeId) -> str {
+    let node = s.tree.nodes[id.raw.to_u64()]
+    if !(node.flags.exclude() is .None) || node.flags.has(bdu.FLAG_READ_ERR) { return issue_label(node.flags) }
+    match node.flags.kind() {
+        .Dir => "Folder   ·   ${quantity(s.tree.items_of(id), "item", "items")}"
+        .File => {
+            let k = s.idx.ext[id.raw.to_u64()].to_u64()
+            let kind = GROUPS[s.idx.colors[k]]
+            let ext = ext_label(s, k)
+            if node.flags.has(bdu.FLAG_HARDLINK) {
+                let rec = s.tree.hl.recs[node.aux.to_u64()]
+                return "${kind}   ·   ${ext}   ·   ${rec.nlink} hard links"
+            }
+            "${kind}   ·   ${ext}"
+        }
+        .Symlink => "Symbolic link   ·   Target not followed"
+        .Other => "Special file"
+    }
+}
+
+fn exact(n: u64) -> str {
+    if n < 1024 { quantity(n, "byte", "bytes") }
+    else { "${human(n)}   ·   ${count_text(n)} bytes" }
+}
+
+fn details_view(mut v: ui.View<Msg>, s: State, w: f32) {
+    let id = s.selected
+    let node = s.tree.nodes[id.raw.to_u64()]
+    let hard = node.flags.has(bdu.FLAG_HARDLINK)
+    let disk = if hard { s.tree.hl.recs[node.aux.to_u64()].dsize } else { node.dsize }
+    let logical = if hard { s.tree.hl.recs[node.aux.to_u64()].asize } else { node.asize }
+    v.row("top", ui.Box { align: .Center, gap: 12.0, h: .Fixed(48.0) }) { mut v =>
+        brand(mut v)
+        v.space()
+        chip(mut v, "close", "Back to scan", .Cancel, false)
+    }
+    let title = fit(mut v, name(s.tree, id), w - 10.0, 24.0, ui.FACE_SEMIBOLD)
+    label(mut v, title, 24.0, ui.FACE_SEMIBOLD, INK)
+    let panel = v.style(ui.Style { bg: .Some(rgb(PANEL)), radius: 12.0 })
+    v.col("properties", ui.Box { style: panel, pad: ui.Insets.all(20.0), gap: 6.0 }) { mut v =>
+        let st = input_style(mut v)
+        v.text_field("path", "Path", s.location, ui.FieldSpec { style: st }, |move e| Msg.Selection(e.selection.anchor, e.selection.caret))
+        detail_line(mut v, "type", "Kind", description(s, id), w)
+        detail_line(mut v, "allocated", "On disk", exact(disk), w)
+        detail_line(mut v, "logical", "Logical size", exact(logical), w)
+        detail_line(mut v, "time", "Modified", modified(s.tree, id), w)
+        if hard {
+            let rec = s.tree.hl.recs[node.aux.to_u64()]
+            let path = bdu.human_sanitize_str(s.tree.path_of(rec.first_node))
+            detail_line(mut v, "charge", "Counted once", path, w)
+        }
+    }
+    v.row("actions", ui.Box { h: .Fixed(44.0), gap: 10.0, align: .Center }) { mut v =>
+        if s.status.len > 0 { label(mut v, s.status, 13.0, ui.FACE_MEDIUM, CORAL) }
+        v.space()
+        if id != bdu.ROOT_ID { small(mut v, "enclosing", "Show in folder", .Enclosing) }
+        small(mut v, "reveal", "Reveal", .Reveal)
+        chip(mut v, "copy", "Copy path", .Copy, true)
+    }
+}

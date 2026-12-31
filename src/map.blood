@@ -21,7 +21,8 @@ pub struct Atlas {
 
 fn category(t: bdu.Tree, idx: Index, dominant: Vec<u8>, id: bdu.NodeId) -> u64 {
     if t.is_dir(id) { dominant[t.nodes[id.raw.to_u64()].aux.to_u64()].to_u64() }
-    else { idx.colors[idx.ext[id.raw.to_u64()].to_u64()] }
+    else if t.kind_of(id) is .File { idx.colors[idx.ext[id.raw.to_u64()].to_u64()] }
+    else { 7u64 }
 }
 
 pub fn atlas(t: bdu.Tree, idx: Index, f: Folder, root: bdu.NodeId, apparent: bool) -> Atlas {

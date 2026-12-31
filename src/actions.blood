@@ -3,7 +3,7 @@ namespace artery
 @derive(Eq)
 pub enum Msg {
     Tick, Cancel, Scan, Reveal, Copy, Browse, Edit(str), Visit(str), Accept,
-    Issues, Locate(bdu.NodeId), Expand(u64), Open(bdu.NodeId), Select(bdu.NodeId), Parent, Enclosing, Mode(u64),
+    Issues, Details, Selection(u64, u64), Locate(bdu.NodeId), Expand(u64), Open(bdu.NodeId), Select(bdu.NodeId), Parent, Enclosing, Mode(u64),
     Tab(u64), Search(str), ApplySearch(u64), Sort, Filter(u64), Group(u64), Bucket(u64), Clear, Scroll(f64)
 }
 
@@ -38,6 +38,8 @@ pub struct State {
     cancel: bool = false
     browse: bool = false
     inspecting: bool = false
+    details: bool = false
+    location: ui.TextField = ui.TextField { read_only: true }
     issues: Vec<bdu.NodeId> = []
     picking: bool = false
     load_dir: bool = false
@@ -64,7 +66,7 @@ fn matches(s: State, id: bdu.NodeId) -> bool {
         return s.tree.bytes_of(id, s.apparent) > 0 && category(s.tree, s.idx, s.folder.dominant, id) == s.group
     }
     if s.ext != NONE || s.group != NONE {
-        if s.tree.is_dir(id) { return false }
+        if !(s.tree.kind_of(id) is .File) { return false }
         let k = s.idx.ext[id.raw.to_u64()].to_u64()
         if s.ext != NONE && s.ext != k { return false }
         if s.group != NONE && s.group != s.idx.colors[k] { return false }
@@ -111,12 +113,16 @@ fn refresh(mut s: State) {
     s.results.clear()
     s.depths.clear()
     if s.tab == 2 { return }
+    let all = s.query.len == 0 && s.ext == NONE && s.group == NONE
     if s.tab == 0 {
-        let start = if s.skip == NONE { 0u64 } else { s.skip }
-        let end = if s.take == NONE { s.folder.rows.len() } else { start + s.take }
-        for i in start..end {
-            let id = s.folder.rows[i]
-            if matches(s, id) { s.results.push(id) }
+        if all { s.results.append_copy(s.folder.rows) }
+        else {
+            let start = if s.skip == NONE { 0u64 } else { s.skip }
+            let end = if s.take == NONE { s.folder.rows.len() } else { start + s.take }
+            for i in start..end {
+                let id = s.folder.rows[i]
+                if matches(s, id) { s.results.push(id) }
+            }
         }
     } else {
         // Rank once per folder/metric. Subsequent queries preserve the order.
@@ -124,7 +130,8 @@ fn refresh(mut s: State) {
             s.tree.sort_ids(mut s.folder.files, if s.apparent { .Apparent } else { .Size }, .Desc, false)
             s.folder.ranked = true
         }
-        for id in s.folder.files { if matches(s, id) { s.results.push(id) } }
+        if all { s.results.append_copy(s.folder.files) }
+        else { for id in s.folder.files { if matches(s, id) { s.results.push(id) } } }
     }
     if s.by_name { s.tree.sort_ids(mut s.results, .Name, .Asc, false) }
 }
@@ -170,7 +177,8 @@ fn update(mut s: State, move msg: Msg, mut cmd: ui.Cmds<Msg>) {
     match move msg {
         .Tick => {}
         .Cancel => {
-            if s.inspecting { s.inspecting = false }
+            if s.details { s.details = false }
+            else if s.inspecting { s.inspecting = false }
             else if s.picking { s.picking = false }
             else if s.input.len > 0 || s.query.len > 0 || s.group != NONE || s.ext != NONE {
                 reset_filter(mut s)
@@ -188,7 +196,12 @@ fn update(mut s: State, move msg: Msg, mut cmd: ui.Cmds<Msg>) {
         .Open(id) => navigate(mut s, id)
         .Select(id) => s.selected = id
         .Parent => { let up = s.tree.nodes[s.current.raw.to_u64()].parent; navigate(mut s, up) }
-        .Enclosing => { let id = s.selected; locate(mut s, id) }
+        .Enclosing => { s.details = false; let id = s.selected; locate(mut s, id) }
+        .Details => {
+            s.location = ui.TextField { value: bdu.human_sanitize_str(s.tree.path_of(s.selected)), read_only: true }
+            s.details = true
+        }
+        .Selection(anchor, caret) => s.location.select(anchor, caret)
         .Issues => list_issues(mut s)
         .Locate(id) => { s.inspecting = false; locate(mut s, id) }
         .Mode(i) => {

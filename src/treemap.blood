@@ -30,7 +30,7 @@ fn tile_view(mut v: ui.View<Msg>, s: State, i: u64, w: f32, h: f32, mut hover: b
     let id = x.id
     let dir = s.tree.is_dir(id)
     let nested = x.start < x.end && w >= 100.0 && h >= 84.0
-    let selected = id == s.selected && id != s.current
+    let selected = (id == s.selected || id == hover) && id != s.current && x.rest == 0
     let pad = if nested { 5.0f32 } else if w > 100.0 && h > 56.0 { 10.0f32 } else { 4.0f32 }
     let color = rgb(PALETTE[x.group])
     let shade = (i % 5).to_f32() * 0.036
