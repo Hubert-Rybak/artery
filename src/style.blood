@@ -26,7 +26,7 @@ fn right(mut v: ui.View<Msg>, key: str, value: str, width: f32, color: u32) {
     v.text_box(key, value, .Fixed(width), .Hug, st)
 }
 
-fn fit(mut v: ui.View<Msg>, text: str, width: f32, size: f32, face: u8) -> str {
+fn fit(mut v: ui.View<Msg>, text: str, width: f32, size: f32, face: u8, tail: bool = false) -> str {
     let f = ui.Font.sized(size, face)
     if width < size { return "" }
     if v.measure_text(text, f) <= width { return text.clone() }
@@ -35,8 +35,13 @@ fn fit(mut v: ui.View<Msg>, text: str, width: f32, size: f32, face: u8) -> str {
     let hi = text.len
     while lo < hi {
         let mid = (lo + hi + 1) / 2
-        let cut = std.text.floor_char_boundary(text, mid)
-        if v.measure_text(text[0..cut], f) <= room { lo = mid } else { hi = mid - 1 }
+        let cut = std.text.floor_char_boundary(text, if tail { text.len - mid } else { mid })
+        let w = if tail { v.measure_text(text[cut..text.len], f) } else { v.measure_text(text[0..cut], f) }
+        if w <= room { lo = mid } else { hi = mid - 1 }
+    }
+    if tail {
+        let start = std.text.floor_char_boundary(text, text.len - lo)
+        return "…${text[start..text.len]}"
     }
     let end = std.text.floor_char_boundary(text, lo)
     "${text[0..end]}…"

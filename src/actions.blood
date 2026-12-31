@@ -149,12 +149,30 @@ fn reset_filter(mut s: State) {
 
 fn navigate(mut s: State, id: bdu.NodeId) {
     if !s.tree.is_dir(id) { s.selected = id; return }
+    let flags = s.tree.nodes[id.raw.to_u64()].flags
+    let (a, b) = span(s.tree, id)
+    if (a == b && flags.has(bdu.FLAG_READ_ERR)) || !(flags.exclude() is .None) {
+        s.selected = id
+        s.status = issue_label(flags)
+        return
+    }
     s.current = id
     s.selected = id
     s.folder = folder(s.tree, s.idx, id, s.apparent)
     s.atlas = atlas(s.tree, s.idx, s.folder, id, s.apparent)
     s.tab = 0
     reset_filter(mut s)
+    refresh(mut s)
+}
+
+/// Ranges refer to a particular size ranking. A path, extension or query
+/// still identifies the same thing when switching between size metrics.
+fn set_metric(mut s: State, apparent: bool) {
+    if s.apparent == apparent { return }
+    s.apparent = apparent
+    s.folder = folder(s.tree, s.idx, s.current, apparent)
+    s.atlas = atlas(s.tree, s.idx, s.folder, s.current, apparent)
+    if s.skip != NONE { reset_filter(mut s) }
     refresh(mut s)
 }
 
@@ -195,7 +213,7 @@ fn update(mut s: State, move msg: Msg, mut cmd: ui.Cmds<Msg>) {
         .Expand(i) => toggle_branch(mut s, i)
         .Open(id) => navigate(mut s, id)
         .Select(id) => s.selected = id
-        .Parent => { let up = s.tree.nodes[s.current.raw.to_u64()].parent; navigate(mut s, up) }
+        .Parent => if s.current != bdu.ROOT_ID { let from = s.current; locate(mut s, from) }
         .Enclosing => { s.details = false; let id = s.selected; locate(mut s, id) }
         .Details => {
             s.location = ui.TextField { value: bdu.human_sanitize_str(s.tree.path_of(s.selected)), read_only: true }
@@ -204,12 +222,7 @@ fn update(mut s: State, move msg: Msg, mut cmd: ui.Cmds<Msg>) {
         .Selection(anchor, caret) => s.location.select(anchor, caret)
         .Issues => list_issues(mut s)
         .Locate(id) => { s.inspecting = false; locate(mut s, id) }
-        .Mode(i) => {
-            if s.apparent != (i == 1) {
-                s.apparent = i == 1
-                let here = s.current; navigate(mut s, here)
-            }
-        }
+        .Mode(i) => set_metric(mut s, i == 1)
         .Tab(i) => { s.tab = i; reset_filter(mut s); refresh(mut s) }
         .Search(q) => {
             s.input = move q

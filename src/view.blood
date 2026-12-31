@@ -1,5 +1,47 @@
 namespace artery
 
+/// Keep the current folder visible even on long paths. Only build buttons
+/// for ancestors that fit. Root remains one click away at every depth.
+fn breadcrumbs(mut v: ui.View<Msg>, s: State, w: f32) {
+    let style = ui.FACE_MEDIUM
+    let font = ui.Font.sized(14.0, style)
+    if s.current == bdu.ROOT_ID {
+        let text = fit(mut v, bdu.human_sanitize_str(s.tree.root_path), w, 14.0, style, true)
+        label(mut v, text, 14.0, style, MUTED)
+        return
+    }
+    let title = fit(mut v, name(s.tree, s.current), w - 30.0, 14.0, style)
+    let room = w - v.measure_text(title, font) - 25.0
+    let ids: Vec<bdu.NodeId> = []
+    let names: Vec<str> = []
+    let cursor = s.current
+    while cursor != bdu.ROOT_ID && ids.len() < 5 && room > 52.0 {
+        let parent = s.tree.nodes[cursor.raw.to_u64()].parent
+        let text = if parent == bdu.ROOT_ID { bdu.human_sanitize_str(s.tree.root_path) } else { name(s.tree, parent) }
+        let size = v.measure_text(text, font) + 35.0
+        if size > room { break }
+        names.push(move text)
+        ids.push(parent)
+        room -= size
+        cursor = parent
+    }
+    let link = v.style(ui.Style { hover_bg: .Some(rgb(HOVER)), radius: 5.0 })
+    v.row("trail", ui.Box { w: .Fixed(w), h: .Fixed(32.0), align: .Center, gap: 6.0 }) { mut v =>
+        if cursor != bdu.ROOT_ID { label(mut v, "…", 14.0, style, MUTED) }
+        let i = ids.len()
+        while i > 0 {
+            i -= 1
+            v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, style: link, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                v.on_click(.Open(ids[i]))
+                v.describe_click_label(names[i])
+                label(mut v, names[i], 14.0, style, MUTED)
+            }
+            label(mut v, "›", 16.0, style, MUTED)
+        }
+        label(mut v, title, 14.0, style, INK)
+    }
+}
+
 fn header(mut v: ui.View<Msg>, s: State, w: f32) {
     v.row("header", ui.Box { h: .Fixed(48.0), align: .Center, gap: 10.0 }) { mut v =>
         brand(mut v)
@@ -9,10 +51,8 @@ fn header(mut v: ui.View<Msg>, s: State, w: f32) {
             small(mut v, "parent", "↑  Up", .Parent)
             small(mut v, "root", "Root", .Open(bdu.ROOT_ID))
         }
-        let path = s.tree.path_of(s.current)
         let remaining = w - (if s.current == bdu.ROOT_ID { 395.0 } else { 530.0 })
-        let text = fit(mut v, path, remaining, 14.0, ui.FACE_MEDIUM)
-        label(mut v, text, 14.0, ui.FACE_MEDIUM, MUTED)
+        breadcrumbs(mut v, s, remaining)
         v.space()
         if s.tree.root_path.len > 0 { chip(mut v, "rescan", "Rescan", .Scan, false) }
         chip(mut v, "browse", "Open folder", .Browse, true)
@@ -51,7 +91,7 @@ fn footer(mut v: ui.View<Msg>, s: State, w: f32, hover: bdu.NodeId) {
         } else {
             if s.tree.is_dir(id) { folder_icon(mut v, MUTED) }
             else { block(mut v, "dot", 9.0, 9.0, 3.0, PALETTE[category(s.tree, s.idx, s.folder.dominant, id)]) }
-            let t = fit(mut v, bdu.human_sanitize_str(path), room, 12.0, ui.FACE_MEDIUM)
+            let t = fit(mut v, bdu.human_sanitize_str(path), room, 12.0, ui.FACE_MEDIUM, true)
             label(mut v, t, 12.0, ui.FACE_MEDIUM, MUTED)
             if id != s.current { label(mut v, human(s.tree.bytes_of(id, s.apparent)), 12.0, ui.FACE_SEMIBOLD, INK) }
         }

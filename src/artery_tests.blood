@@ -86,9 +86,9 @@ test "nested disk scan links file types, filters, map, and navigation" {
         action(mut s, .Enclosing)
         assert s.selected == film && s.current == shots
         action(mut s, .Parent)
-        assert s.current == bdu.ROOT_ID && s.results.len() == 3
+        assert s.current == bdu.ROOT_ID && s.results.len() == 3 && s.selected == shots
         action(mut s, .Mode(0))
-        assert !s.apparent && s.folder.files.len() == 4
+        assert !s.apparent && s.folder.files.len() == 4 && s.selected == shots
     }
 }
 
@@ -243,5 +243,34 @@ test "suffix cache collisions and long or non-ASCII names retain distinct IDs" {
         }
         assert s.idx.labels[s.folder.types[0].key] == "ay"
         assert s.idx.labels[s.folder.types[1].key] == "bb"
+    }
+}
+
+test "changing size metric preserves search, filter and selection without reusing stale ranges" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.write_text(tmp.join("morning.mov")?, "123456")?
+        std.sys.write_text(tmp.join("dusk.MOV")?, "abc")?
+        std.sys.write_text(tmp.join("notes.txt")?, "1234")?
+        let s = read_fixture(tmp.path())
+        let mov = s.folder.types[0].key
+        action(mut s, .Filter(mov))
+        let file = s.results[0]
+        action(mut s, .Select(file))
+        action(mut s, .Mode(0))
+        assert s.tab == 1 && s.ext == mov && s.selected == file
+        assert !s.apparent && s.results.len() == 2
+        action(mut s, .Tab(1))
+        action(mut s, .Search("dusk"))
+        action(mut s, .Mode(1))
+        assert s.query == "dusk" && s.results.len() == 1 && s.tree.name_of(s.results[0]) == "dusk.MOV"
+        action(mut s, .Clear)
+        s.skip = 2
+        s.take = 1
+        s.group = 0
+        action(mut s, .Mode(0))
+        assert s.skip == NONE && s.take == NONE && s.group == NONE && s.results.len() == 3
     }
 }

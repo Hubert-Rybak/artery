@@ -41,7 +41,7 @@ fn issues_view(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
     v.col("issues", ui.Box { h: .Fill }) { mut v =>
         for i in r.first..r.end {
             let id = s.issues[i]
-            let text = fit(mut v, bdu.human_sanitize_str(s.tree.path_of(id)), w - 260.0, 13.0, ui.FACE_MEDIUM)
+            let text = fit(mut v, bdu.human_sanitize_str(s.tree.path_of(id)), w - 260.0, 13.0, ui.FACE_MEDIUM, true)
             v.row_ix(i, ui.Box { h: .Fixed(40.0), align: .Center, gap: 15.0, style: row, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                 v.on_click(.Locate(id))
                 label(mut v, text, 13.0, ui.FACE_MEDIUM, INK)
