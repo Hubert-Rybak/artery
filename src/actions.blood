@@ -1,0 +1,173 @@
+namespace artery
+
+@derive(Eq)
+pub enum Msg {
+    Tick, Cancel, Scan, Copy, Browse, Edit(str), Visit(str), Accept,
+    Open(bdu.NodeId), Select(bdu.NodeId), Parent, Enclosing, Mode(u64),
+    Tab(u64), Search(str), Sort, Filter(u64), Group(u64), Clear, Page(u64)
+}
+
+pub const NONE: u64 = std.u64.MAX
+pub const PAGE: u64 = 64
+
+pub struct State {
+    tree: bdu.Tree
+    idx: Index = Index {}
+    folder: Folder = Folder {}
+    atlas: Atlas = Atlas {}
+    current: bdu.NodeId = bdu.ROOT_ID
+    selected: bdu.NodeId = bdu.ROOT_ID
+    apparent: bool = false
+    tab: u64 = 0
+    ext: u64 = NONE
+    group: u64 = NONE
+    query: str = ""
+    by_name: bool = false
+    results: Vec<bdu.NodeId> = []
+    page: u64 = 0
+    revision: u64 = 0
+
+    path: str
+    home: str
+    pending: bool = true
+    busy: bool = false
+    cancel: bool = false
+    browse: bool = false
+    picking: bool = false
+    load_dir: bool = false
+    draft: str = ""
+    folders: Vec<str> = []
+    copy: bool = false
+    status: str = ""
+    files: u64 = 0
+    dirs: u64 = 0
+    bytes: u64 = 0
+    elapsed: u64 = 0
+}
+
+fn name(t: bdu.Tree, id: bdu.NodeId) -> str {
+    if id == bdu.ROOT_ID {
+        return std.path.file_name_in(std.path.host_flavor(), t.root_path) ?? t.root_path.clone()
+    }
+    bdu.human_sanitize_str(t.name_of(id))
+}
+
+fn matches(s: State, id: bdu.NodeId) -> bool {
+    if s.ext != NONE || s.group != NONE {
+        if s.tree.is_dir(id) { return false }
+        let k = s.idx.ext[id.raw.to_u64()].to_u64()
+        if s.ext != NONE && s.ext != k { return false }
+        if s.group != NONE && s.group != s.idx.colors[k] { return false }
+    }
+    s.query.len == 0 || std.text.ascii_lower_str(s.tree.name_of(id)).contains(std.text.ascii_lower_str(s.query))
+}
+
+fn refresh(mut s: State) {
+    s.page = 0
+    s.revision += 1
+    s.results.clear()
+    if s.tab == 2 { return }
+    if s.tab == 0 {
+        for id in s.folder.rows { if matches(s, id) { s.results.push(id) } }
+    } else {
+        for id in s.folder.files { if matches(s, id) { s.results.push(id) } }
+    }
+    if s.by_name { s.tree.sort_ids(mut s.results, .Name, .Asc, false) }
+    else if s.tab == 1 { s.tree.sort_ids(mut s.results, if s.apparent { .Apparent } else { .Size }, .Desc, false) }
+}
+
+fn reset_filter(mut s: State) {
+    s.ext = NONE
+    s.group = NONE
+    s.query = ""
+    s.by_name = false
+}
+
+fn navigate(mut s: State, id: bdu.NodeId) {
+    if !s.tree.is_dir(id) { s.selected = id; return }
+    s.current = id
+    s.selected = id
+    s.folder = folder(s.tree, s.idx, id, s.apparent)
+    s.atlas = atlas(s.tree, s.idx, s.folder.rows, id, s.apparent)
+    s.tab = 0
+    reset_filter(mut s)
+    refresh(mut s)
+}
+
+fn update(mut s: State, move msg: Msg, mut _cmd: ui.Cmds<Msg>) {
+    if s.busy {
+        if msg is .Cancel { s.cancel = true }
+        return
+    }
+    if msg is .Tick { return }
+    s.status = ""
+    match move msg {
+        .Tick => {}
+        .Cancel => { s.picking = false; s.selected = s.current }
+        .Scan => { s.path = s.tree.root_path.clone(); s.pending = true }
+        .Edit(path) => s.draft = move path
+        .Visit(path) => { s.draft = move path; s.load_dir = true }
+        .Accept => if s.draft.len > 0 { s.path = s.draft.clone(); s.picking = false; s.pending = true }
+        .Copy => s.copy = true
+        .Browse => s.browse = true
+        .Open(id) => navigate(mut s, id)
+        .Select(id) => s.selected = id
+        .Parent => { let up = s.tree.nodes[s.current.raw.to_u64()].parent; navigate(mut s, up) }
+        .Enclosing => {
+            let item = s.selected
+            let up = s.tree.nodes[item.raw.to_u64()].parent; navigate(mut s, up)
+            s.selected = item
+        }
+        .Mode(i) => {
+            if s.apparent != (i == 1) {
+                s.apparent = i == 1
+                let here = s.current; navigate(mut s, here)
+            }
+        }
+        .Tab(i) => { s.tab = i; reset_filter(mut s); refresh(mut s) }
+        .Search(q) => { s.query = move q; refresh(mut s) }
+        .Sort => { s.by_name = !s.by_name; refresh(mut s) }
+        .Filter(k) => { reset_filter(mut s); s.tab = 1; s.ext = k; refresh(mut s) }
+        .Group(g) => {
+            let clear = s.group == g
+            reset_filter(mut s)
+            if clear { s.tab = 0 } else { s.tab = 1; s.group = g }
+            refresh(mut s)
+        }
+        .Clear => { reset_filter(mut s); s.tab = 0; refresh(mut s) }
+        .Page(p) => { s.page = p; s.revision += 1 }
+    }
+}
+
+fn choose(mut s: State) needs { ui.desktop.Host } {
+    s.browse = false
+    let opts = ui.desktop.OpenFileOptions {
+        title: .Some("Choose a folder to scan"), prompt: .Some("Scan"),
+        can_choose_directories: true, can_choose_files: false
+    }
+    try {
+        if ui.desktop.open_files(opts)? is .Some(paths) {
+            if paths.len() > 0 { s.path = paths[0].clone(); s.pending = true }
+        }
+    } catch {
+        ui.desktop.Error.Unsupported => {
+            s.picking = true
+            s.draft = if s.tree.root_path.len > 0 { s.tree.path_of(s.current) } else { s.home.clone() }
+            s.load_dir = true
+        }
+        _ => s.status = "Could not open folder picker"
+    }
+}
+
+fn list_folders(mut s: State) needs { std.sys.Fs } {
+    s.load_dir = false
+    s.folders.clear()
+    s.revision += 1
+    try {
+        let entries = std.sys.Fs.list(s.draft)?
+        for ent in entries { if ent.kind is .Dir { s.folders.push(ent.name.clone()) } }
+        s.folders.sort()
+    } catch {
+        std.sys.IoError { .. } => s.status = "Cannot read this folder"
+    }
+}

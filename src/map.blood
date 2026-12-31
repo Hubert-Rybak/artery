@@ -1,0 +1,79 @@
+/// Weight-balanced binary treemap. Siblings occupy a contiguous range in
+/// the tile arena. A resize only changes the cut directions and geometry.
+namespace artery
+
+@derive(Copy)
+pub struct Tile {
+    id: bdu.NodeId
+    weight: f64
+    group: u64
+    start: u64 = 0
+    end: u64 = 0
+    rest: u64 = 0
+}
+
+pub struct Atlas {
+    tiles: Vec<Tile> = []
+    end: u64 = 0
+}
+
+pub fn atlas(t: bdu.Tree, idx: Index, rows: Vec<bdu.NodeId>, root: bdu.NodeId, apparent: bool) -> Atlas {
+    let a = Atlas {}
+    let end = append_level(mut a, t, idx, rows, root, apparent, 160, 0)
+    a.end = end
+    a
+}
+
+/// A parent passes its children a proportional tile budget. Tiny siblings
+/// are grouped with their combined weight, so they still claim their area.
+fn append_level(mut a: Atlas, t: bdu.Tree, idx: Index, rows: Vec<bdu.NodeId>, parent: bdu.NodeId, apparent: bool, budget: u64, depth: u64) -> u64 {
+    let start = a.tiles.len()
+    let total = 0.0f64
+    let tail = 0.0f64
+    let omitted = 0u64
+    let limit = if budget > 36 { 36u64 } else { budget }
+    for id in rows {
+        let n = t.bytes_of(id, apparent)
+        if n == 0 { break }
+        total += n.to_f64()
+        if a.tiles.len() - start >= limit {
+            tail += n.to_f64()
+            omitted += 1
+        } else {
+            let group = if t.is_dir(id) { 7u64 } else { idx.colors[idx.ext[id.raw.to_u64()].to_u64()] }
+            a.tiles.push(Tile { id, weight: n.to_f64(), group })
+        }
+    }
+    if omitted != 0 { a.tiles.push(Tile { id: parent, weight: tail, rest: omitted, group: 7 }) }
+    let end = a.tiles.len()
+    if depth < 3 {
+        for i in start..end {
+            let tile = a.tiles[i]
+            if tile.rest > 0 || !t.is_dir(tile.id) { continue }
+            let share = (budget.to_f64() * tile.weight / total).to_u64()
+            if share < 3 { continue }
+            let sub = children(t, tile.id)
+            t.sort_ids(mut sub, if apparent { .Apparent } else { .Size }, .Desc, false)
+            let first = a.tiles.len()
+            let last = append_level(mut a, t, idx, sub, tile.id, apparent, share - 1, depth + 1)
+            a.tiles[i].start = first
+            a.tiles[i].end = last
+            if first < last { a.tiles[i].group = a.tiles[first].group }
+        }
+    }
+    end
+}
+
+/// Split near half of the total mass without dividing an entry. Both sides
+/// must be nonempty even when one entry dominates or all weights are tiny.
+pub fn partition(a: Atlas, lo: u64, hi: u64) -> (u64, f32) {
+    let total = 0.0f64
+    for i in lo..hi { total += a.tiles[i].weight }
+    let i = lo + 1
+    let left = a.tiles[lo].weight
+    while i + 1 < hi && 2.0 * left + a.tiles[i].weight < total {
+        left += a.tiles[i].weight
+        i += 1
+    }
+    (i, (left / total).to_f32())
+}

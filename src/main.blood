@@ -1,0 +1,90 @@
+namespace artery
+
+fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    let spec = ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 1240.0, h: 800.0 }, min: .Some(ui.Size { w: 840.0, h: 530.0 }) } }
+    spec.capacity = 4096
+    sh.window_with(ui.app.MAIN, "Artery", spec)
+    if s.busy || s.pending { sh.every("progress", std.time.millis(80), .Tick) }
+}
+
+
+fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs { ui.WindowHost } {
+    r.next(mut s, shell, draw, update) && r.open_error_count() == 0
+}
+
+fn scan(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs { ui.WindowHost, std.os.Libc, std.tasks.Tasks, walk.DarwinBulkSys } {
+    s.pending = false
+    s.busy = true
+    s.cancel = false
+    s.status = "Scanning"
+    let path = s.path.clone()
+    let opts = bdu.ScanOpts.default()
+    opts.one_file_system = true
+    opts.exclude_kernfs = true
+    let plan = walk.compute_fd_plan_reserved(0, 32)
+    let start = std.perf.now_ns()
+    let prog = bdu.SlowProgress.new(plan.workers, start, bdu.SLOW_SCAN_INTERVAL_NS, true)
+    let done = std.sync.WaitFlag.new()
+    let live = true
+    let (tree, scanner) = scope {
+        let job = fork { bdu.run_tree_scan_bg<bdu.NoOpenHook>(path, opts, start, plan, prog, bdu.NoOpenHook {}, done) }
+        while !prog.is_finished() && !s.cancel {
+            let (files, dirs, bytes) = prog.live()
+            s.files = files
+            s.dirs = dirs
+            s.bytes = bytes
+            r.invalidate_all()
+            if !turn(mut r, mut s) { live = false; break }
+        }
+        if !live || s.cancel { prog.cancel() }
+        std.tasks.Task.join_ok(move job)
+    }
+    std.sync.WaitFlag.close(move done)
+    bdu.SlowProgress.close(move prog)
+    s.busy = false
+    s.status = if s.cancel { "Scan stopped" } else { "" }
+    if !s.cancel {
+        if !tree.is_dir(bdu.ROOT_ID) || tree.nodes[0].flags.has(bdu.FLAG_READ_ERR) || tree.excluded_count > 0 && tree.nodes.len() == 1 {
+            s.status = "Cannot scan this folder. Check the path and permissions."
+        } else {
+            s.tree = move tree
+            s.idx = index_tree(s.tree)
+            navigate(mut s, bdu.ROOT_ID)
+        }
+        s.elapsed = scanner.elapsed_ms
+    }
+    s.files = s.tree.file_count
+    s.dirs = s.tree.dir_count
+    s.bytes = s.tree.nodes[0].dsize
+    r.invalidate_all()
+    live
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.os.FdAtSys, std.os.Libc, walk.DarwinBulkSys,
+        std.tasks.Tasks = std.tasks.PoolTasks, ui.WindowHost
+    } {
+        let args = std.os.args()
+        let home = std.sys.Env.var("HOME") ?? std.sys.Env.var("USERPROFILE") ?? "."
+        let cwd = std.sys.cwd() ?? "."
+        let path = std.path.anchor_in(std.path.host_flavor(), cwd, args.get(0) ?? home.clone())
+        let s = State { home, path, tree: bdu.Tree.new("", "", 0, 0, 0, 0) }
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        while turn(mut r, mut s) {
+            if s.browse { choose(mut s); r.invalidate_all() }
+            if s.load_dir { list_folders(mut s); r.invalidate_all() }
+            if s.copy {
+                s.copy = false
+                let text = s.tree.path_of(s.selected)
+                let ok = false
+                let _ = r.with_window(ui.app.MAIN) { mut win => ok = win.clipboard_write(text) }
+                s.status = if ok { "Path copied" } else { "Clipboard unavailable" }
+                r.invalidate_all()
+            }
+            if s.pending && !scan(mut r, mut s) { break }
+        }
+        if r.open_error_count() > 0 { 2u8 } else { 0u8 }
+    }
+}

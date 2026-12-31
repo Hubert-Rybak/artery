@@ -1,0 +1,138 @@
+namespace artery
+
+fn header(mut v: ui.View<Msg>, s: State, w: f32) {
+    v.row("header", ui.Box { h: .Fixed(48.0), align: .Center, gap: 10.0 }) { mut v =>
+        brand(mut v)
+        v.spacer("before", .Fixed(4.0), .Hug)
+        block(mut v, "divider", 1.0, 26.0, 0.0, LINE)
+        if s.current != bdu.ROOT_ID {
+            small(mut v, "parent", "↑  Up", .Parent)
+            small(mut v, "root", "Root", .Open(bdu.ROOT_ID))
+        }
+        let path = s.tree.path_of(s.current)
+        let remaining = w - (if s.current == bdu.ROOT_ID { 395.0 } else { 530.0 })
+        let text = fit(mut v, path, remaining, 14.0, ui.FACE_MEDIUM)
+        label(mut v, text, 14.0, ui.FACE_MEDIUM, MUTED)
+        v.space()
+        if s.tree.root_path.len > 0 { chip(mut v, "rescan", "Rescan", .Scan, false) }
+        chip(mut v, "browse", "Open folder", .Browse, true)
+    }
+}
+
+fn stats(mut v: ui.View<Msg>, s: State, w: f32) {
+    v.row("stats", ui.Box { h: .Fixed(64.0), align: .Center, gap: 16.0 }) { mut v =>
+        label(mut v, human(s.tree.bytes_of(s.current, s.apparent)), 30.0, ui.FACE_SEMIBOLD, INK)
+        block(mut v, "sep", 1.0, 24.0, 0.0, LINE)
+        label(mut v, "${s.folder.files.len()} files", 14.0, ui.FACE_MEDIUM, MUTED)
+        label(mut v, "${s.folder.folders} folders", 14.0, ui.FACE_MEDIUM, MUTED)
+        v.space()
+        if w > 950.0 && s.tree.root_path.len != 0 {
+            block(mut v, "done", 7.0, 7.0, 3.5, 0x56cfac)
+            label(mut v, "Scanned in ${s.elapsed} ms", 12.0, ui.FACE_REGULAR, MUTED)
+        }
+        let modes: [str; 2] = ["On disk", "Logical"]
+        ui.kit.segments(mut v, "metric", modes, if s.apparent { 1 } else { 0 }, 170.0, .Dark, |i| Msg.Mode(i))
+    }
+}
+
+fn footer(mut v: ui.View<Msg>, s: State, w: f32, hover: bdu.NodeId) {
+    let id = if hover == s.current { s.selected } else { hover }
+    let path = s.tree.path_of(id)
+    let selected = s.selected != s.current
+    v.row("footer", ui.Box { h: .Fixed(36.0), align: .Center, gap: 10.0 }) { mut v =>
+        if s.status.len > 0 {
+            label(mut v, s.status, 13.0, ui.FACE_MEDIUM, CORAL)
+        } else {
+            if s.tree.is_dir(id) { folder_icon(mut v, MUTED) }
+            else { block(mut v, "dot", 9.0, 9.0, 3.0, PALETTE[s.idx.colors[s.idx.ext[id.raw.to_u64()].to_u64()]]) }
+            let t = fit(mut v, bdu.human_sanitize_str(path), w - 455.0, 12.0, ui.FACE_MEDIUM)
+            label(mut v, t, 12.0, ui.FACE_MEDIUM, MUTED)
+            if id != s.current { label(mut v, human(s.tree.bytes_of(id, s.apparent)), 12.0, ui.FACE_SEMIBOLD, INK) }
+        }
+        v.space()
+        if s.tree.error_count + s.tree.excluded_count > 0 {
+            label(mut v, "${s.tree.error_count} errors · ${s.tree.excluded_count} excluded", 12.0, ui.FACE_MEDIUM, CORAL)
+        }
+        if selected && s.tree.nodes[s.selected.raw.to_u64()].parent != s.current {
+            small(mut v, "enclosing", "Show in folder", .Enclosing)
+        }
+        if s.tree.root_path.len > 0 { small(mut v, "copy", "Copy path", .Copy) }
+    }
+}
+
+fn picker(mut v: ui.View<Msg>, s: State, width: f32) {
+    let flavor = std.path.host_flavor()
+    v.col("picker", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets.xy(42.0, 20.0) }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+            brand(mut v)
+            v.space()
+            chip(mut v, "close", "Cancel", .Cancel, false)
+            chip(mut v, "accept", "Scan folder", .Accept, true)
+        }
+        label(mut v, "Choose a folder", 22.0, ui.FACE_SEMIBOLD, INK)
+        v.row("path", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            small(mut v, "home", "Home", .Visit(s.home.clone()))
+            let up = std.path.parent_in(flavor, s.draft) ?? s.draft.clone()
+            small(mut v, "up", "↑  Up", .Visit(up))
+            let st = input_style(mut v)
+            v.field("folder", "Folder path", s.draft, ui.FieldSpec { style: st }, |move p| Msg.Edit(move p))
+            small(mut v, "go", "Go", .Visit(s.draft.clone()))
+        }
+        if s.status.len > 0 { label(mut v, s.status, 13.0, ui.FACE_MEDIUM, CORAL) }
+        let panel = v.style(ui.Style { bg: .Some(rgb(PANEL)), radius: 10.0 })
+        let row = v.style(ui.Style { hover_bg: .Some(rgb(HOVER)), radius: 6.0 })
+        v.scroll("dirs${s.revision}", ui.Box { h: .Fill, style: panel, pad: ui.Insets.all(12.0) }) { mut v =>
+            if s.folders.len() == 0 { label(mut v, "No subfolders", 13.0, ui.FACE_MEDIUM, MUTED) }
+            for i in 0..s.folders.len() {
+                if i == 500 { label(mut v, "Showing 500 folders. Enter a path above to open another.", 13.0, ui.FACE_MEDIUM, MUTED); break }
+                let folder = s.folders[i]
+                v.row_ix(i, ui.Box { h: .Fixed(38.0), style: row, gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                    v.on_click(.Visit(std.path.join_in(flavor, s.draft, folder)))
+                    folder_icon(mut v, CORAL)
+                    let text = fit(mut v, folder, width - 190.0, 14.0, ui.FACE_MEDIUM)
+                    label(mut v, text, 14.0, ui.FACE_MEDIUM, INK)
+                }
+            }
+        }
+        v.key(.Enter, ui.Mods {}, .Accept)
+    }
+}
+
+fn loading(mut v: ui.View<Msg>, s: State, w: f32) {
+    v.col("loading", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: 18.0 }) { mut v =>
+        ui.kit.spinner(mut v, "spinner", 32.0, rgb(CORAL))
+        let path = fit(mut v, "Scanning ${s.path}", w - 40.0, 20.0, ui.FACE_SEMIBOLD)
+        label(mut v, path, 20.0, ui.FACE_SEMIBOLD, INK)
+        label(mut v, "${s.files} files    ·    ${s.dirs} folders    ·    ${human(s.bytes)}", 14.0, ui.FACE_MEDIUM, MUTED)
+        chip(mut v, "stop", "Stop scan", .Cancel, false)
+    }
+}
+
+fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
+    let w = v.width() - 48.0
+    let h = v.height() - 40.0
+    let st = v.style(ui.Style { bg: .Some(rgb(BG)), clip_children: true })
+    let root = v.open_col("root", ui.Box { h: .Fill, style: st, pad: ui.Insets.xy(24.0, 20.0), gap: 12.0 })
+    v.key(.Escape, ui.Mods {}, .Cancel)
+    if s.busy || s.pending { loading(mut v, s, w) }
+    else if s.picking { picker(mut v, s, w) }
+    else if w < 700.0 || h < 385.0 {
+        label(mut v, "Enlarge the window to view the scan.", 14.0, ui.FACE_REGULAR, MUTED)
+    } else {
+        header(mut v, s, w)
+        stats(mut v, s, w)
+        let body = h - 184.0
+        let left = if w < 970.0 { 350.0f32 } else if w > 1420.0 { 480.0f32 } else { w * 0.36 }
+        let hover = s.current
+        let main = v.open_row("main", ui.Box { h: .Fixed(body), gap: 22.0 })
+        list_panel(mut v, s, left, body, mut hover)
+        map_panel(mut v, s, w - left - 22.0, body, mut hover)
+        v.end(move main)
+        footer(mut v, s, w, hover)
+        v.key(.F { n: 5 }, ui.Mods {}, .Scan)
+        v.key(.Char { ch: 'o' }, ui.Mods { ctrl: true }, .Browse)
+        v.key(.Char { ch: 'o' }, ui.Mods { cmd: true }, .Browse)
+        v.key(.Up, ui.Mods { opt: true }, .Parent)
+    }
+    v.end(move root)
+}

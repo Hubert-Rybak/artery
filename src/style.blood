@@ -1,0 +1,101 @@
+namespace artery
+
+const BG: u32 = 0x101217
+const PANEL: u32 = 0x191c23
+const LINE: u32 = 0x2d313b
+const HOVER: u32 = 0x292d37
+const INK: u32 = 0xf3f5fa
+const MUTED: u32 = 0xa2aabb
+const CORAL: u32 = 0xff726d
+
+fn rgb(value: u32) -> ui.Color { ui.Color.from_rgb(value, 1.0) }
+
+fn font(mut v: ui.View<Msg>, size: f32, face: u8, color: u32) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(color)) })
+}
+
+fn label(mut v: ui.View<Msg>, value: str, size: f32, face: u8, color: u32) {
+    let st = font(mut v, size, face, color)
+    v.label_styled(value, st)
+}
+
+fn right(mut v: ui.View<Msg>, key: str, value: str, width: f32, color: u32) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Right), color: .Some(rgb(color))
+    })
+    v.text_box(key, value, .Fixed(width), .Hug, st)
+}
+
+fn fit(mut v: ui.View<Msg>, text: str, width: f32, size: f32, face: u8) -> str {
+    let f = ui.Font.sized(size, face)
+    if width < size { return "" }
+    if v.measure_text(text, f) <= width { return text.clone() }
+    let room = width - v.measure_text("…", f)
+    let lo = 0u64
+    let hi = text.len
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        let cut = std.text.floor_char_boundary(text, mid)
+        if v.measure_text(text[0..cut], f) <= room { lo = mid } else { hi = mid - 1 }
+    }
+    let end = std.text.floor_char_boundary(text, lo)
+    "${text[0..end]}…"
+}
+
+fn block(mut v: ui.View<Msg>, key: str, w: f32, h: f32, radius: f32, color: u32) {
+    let st = v.style(ui.Style { bg: .Some(rgb(color)), radius })
+    v.rect(key, ui.Box { style: st, w: .Fixed(w), h: .Fixed(h) })
+}
+
+fn chip(mut v: ui.View<Msg>, key: str, text: str, move msg: Msg, primary: bool) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), radius: 8.0,
+        pad: ui.Insets.xy(14.0, 0.0),
+        color: .Some(rgb(if primary { BG } else { INK })),
+        bg: .Some(rgb(if primary { CORAL } else { HOVER })),
+        hover_bg: .Some(rgb(if primary { 0xff9289u32 } else { 0x393e4bu32 }))
+    })
+    v.button_box(key, text, .Hug, .Fixed(34.0), st, move msg)
+}
+
+fn small(mut v: ui.View<Msg>, key: str, text: str, move msg: Msg) {
+    ui.kit.button(mut v, key, text, ui.kit.ButtonStyle { size: .Sm, kind: .Secondary }, .Dark, move msg)
+}
+
+fn line(mut c: ui.canvas.Ctx, x: f32, y: f32, x2: f32, y2: f32, w: f32, color: u32) {
+    c.line(ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(x2, y2), ui.canvas.StrokeStyle { width: w, ink: rgb(color) })
+}
+
+fn brand(mut v: ui.View<Msg>) {
+    v.canvas("mark", ui.Size { w: 34.0, h: 34.0 }) { mut c, _time =>
+        line(mut c, 3.0, 30.0, 15.0, 4.0, 5.0, CORAL)
+        line(mut c, 18.0, 4.0, 30.0, 30.0, 5.0, CORAL)
+        line(mut c, 13.0, 30.0, 18.0, 19.0, 4.0, CORAL)
+        line(mut c, 17.0, 20.0, 24.0, 20.0, 4.0, CORAL)
+    }
+    label(mut v, "Artery", 23.0, ui.FACE_BOLD, INK)
+}
+
+fn folder_icon(mut v: ui.View<Msg>, color: u32) {
+    v.canvas("folder", ui.Size { w: 18.0, h: 16.0 }) { mut c, _time =>
+        line(mut c, 1.5, 2.0, 7.0, 2.0, 1.6, color)
+        line(mut c, 6.5, 2.0, 9.0, 4.5, 1.6, color)
+        line(mut c, 8.5, 4.5, 16.5, 4.5, 1.6, color)
+        line(mut c, 16.5, 4.0, 16.5, 14.0, 1.6, color)
+        line(mut c, 1.5, 1.5, 1.5, 14.0, 1.6, color)
+        line(mut c, 1.0, 14.0, 17.0, 14.0, 1.6, color)
+    }
+}
+
+fn input_style(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(rgb(BG)), border_w: 1.0, border: .Some(rgb(LINE)),
+        pad: ui.Insets.xy(12.0, 6.0), radius: 7.0, color: .Some(rgb(INK))
+    })
+}
+
+fn human(n: u64) -> str { bdu.format_bytes_str(n, false) }
+fn pct(n: u64, total: u64) -> str {
+    let tenths = if total > 0 { bdu.scale_ratio(n, total, 1000, true) } else { 0u64 }
+    "${tenths / 10}.${tenths % 10}%"
+}

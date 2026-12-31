@@ -1,0 +1,109 @@
+/// The tree owns every filename. Keep a compact extension ID per node and
+/// intern the suffixes so that browsing never has to stat a file again.
+namespace artery
+
+pub const GROUPS: [str; 8] = ["Video", "Images", "Archives", "Documents", "Audio", "Code", "Apps", "Other"]
+pub const PALETTE: [u32; 8] = [0xff7167, 0x58c9b2, 0xaf91fa, 0x69acff, 0xf6bc64, 0x6ad4e9, 0xf588bc, 0x99a6be]
+
+pub fn family(ext: str) -> u64 {
+    match ext {
+        "mp4" | "mkv" | "mov" | "avi" | "webm" | "m4v" | "wmv" | "mpg" | "mpeg" => 0
+        "jpg" | "jpeg" | "png" | "gif" | "svg" | "webp" | "psd" | "tif" | "tiff" | "heic" | "avif" | "raw" | "dng" | "bmp" => 1
+        "zip" | "7z" | "rar" | "xz" | "gz" | "bz2" | "tar" | "tgz" | "zst" | "iso" | "dmg" | "pack" | "img" => 2
+        "pdf" | "txt" | "md" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "csv" | "epub" | "odt" | "rtf" => 3
+        "wav" | "aif" | "aiff" | "flac" | "mp3" | "aac" | "m4a" | "ogg" | "opus" => 4
+        "blood" | "ts" | "js" | "css" | "html" | "py" | "go" | "rs" | "c" | "h" | "cpp" | "cs" | "java" | "swift" | "json" | "xml" | "sh" | "tsx" | "jsx" | "rb" => 5
+        "exe" | "dll" | "deb" | "msi" | "apk" | "so" | "dylib" | "a" | "o" | "app" | "jar" | "wasm" | "bin" => 6
+        _ => 7
+    }
+}
+
+pub fn suffix(raw: [u8]) -> str {
+    let i = raw.len
+    while i > 1 {
+        i -= 1
+        if raw[i] == 46u8 {
+            return std.text.ascii_lower_str(std.text.from_utf8_lossy(raw[i + 1..raw.len]))
+        }
+    }
+    ""
+}
+
+pub struct Index {
+    ext: Vec<u32> = []
+    labels: Vec<str> = []
+    colors: Vec<u64> = []
+}
+
+pub fn index_tree(t: bdu.Tree) -> Index {
+    let table: std.Map<str, u32> = std.Map.new()
+    let idx = Index { ext: Vec.with_capacity(t.nodes.len()) }
+    for n in t.nodes {
+        if n.flags.kind() is .Dir { idx.ext.push(0); continue }
+        let start = n.name_off.raw.to_u64()
+        let ext = suffix(t.names.bytes.view_range(start, start + n.name_len.to_u64()))
+        let key = table.get_str(ext) ?? idx.labels.len().to_u32()
+        if key.to_u64() == idx.labels.len() {
+            table.insert_str_view(ext, key)
+            idx.colors.push(family(ext))
+            idx.labels.push(move ext)
+        }
+        idx.ext.push(key)
+    }
+    idx
+}
+
+pub fn span(t: bdu.Tree, id: bdu.NodeId) -> (u64, u64) {
+    if !t.is_dir(id) { return (0u64, 0u64) }
+    let dir = t.dirs[t.nodes[id.raw.to_u64()].aux.to_u64()]
+    let lo = dir.child_start.to_u64()
+    (lo, lo + dir.child_len.to_u64())
+}
+
+pub fn children(t: bdu.Tree, id: bdu.NodeId) -> Vec<bdu.NodeId> {
+    let (a, b) = span(t, id)
+    let out: Vec<bdu.NodeId> = Vec.with_capacity(b - a)
+    for i in a..b { out.push(t.children[i]) }
+    out
+}
+
+@derive(Copy)
+pub struct TypeTotal { key: u64, bytes: u64 = 0, count: u64 = 0 }
+
+pub struct Folder {
+    rows: Vec<bdu.NodeId> = []
+    files: Vec<bdu.NodeId> = []
+    types: Vec<TypeTotal> = []
+    folders: u64 = 0
+    palette: [u64; 8] = [0u64; 8]
+}
+
+/// Only the active subtree has a flat file list. Traversal uses an explicit
+/// directory stack, including for pathological chains of tiny directories.
+pub fn folder(t: bdu.Tree, idx: Index, root: bdu.NodeId, apparent: bool) -> Folder {
+    let f = Folder { rows: children(t, root) }
+    t.sort_ids(mut f.rows, if apparent { .Apparent } else { .Size }, .Desc, false)
+    let totals: Vec<TypeTotal> = Vec.with_capacity(idx.labels.len())
+    for i in 0..idx.labels.len() { totals.push(TypeTotal { key: i }) }
+    let stack: Vec<bdu.NodeId> = [root]
+    while stack.len() > 0 {
+        let dir = stack.pop() ?? root
+        let (lo, hi) = span(t, dir)
+        for i in lo..hi {
+            let id = t.children[i]
+            if t.is_dir(id) { stack.push(id); f.folders += 1; continue }
+            f.files.push(id)
+            let key = idx.ext[id.raw.to_u64()].to_u64()
+            let size = t.bytes_of(id, apparent)
+            totals[key].bytes = totals[key].bytes.saturating_add(size)
+            totals[key].count += 1
+            let group = idx.colors[key]
+            f.palette[group] = f.palette[group].saturating_add(size)
+        }
+    }
+    for row in totals { if row.count > 0 { f.types.push(row) } }
+    f.types.sort_unstable_by(|a: TypeTotal, b: TypeTotal| -> std.Ordering {
+        if a.bytes == b.bytes { a.key.cmp(b.key) } else { b.bytes.cmp(a.bytes) }
+    })
+    f
+}
