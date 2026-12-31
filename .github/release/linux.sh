@@ -30,3 +30,6 @@ for app in "build/smoke/artery-linux-$(uname -m)/artery" build/deb/usr/bin/arter
     if grep -Eq 'not found|undefined symbol' build/dynamic-libraries.txt; then exit 1; fi
     xvfb-run -a bash .github/release/smoke-linux.sh "$app"
 done
+# Capture a real scan using the packaged renderer, including on the ARM runner.
+timeout 45s build/deb/usr/bin/artery "$PWD/assets" --headless-render build/scan.png --frames 12
+test -s build/scan.png

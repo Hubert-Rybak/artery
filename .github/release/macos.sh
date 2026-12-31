@@ -27,3 +27,15 @@ codesign --verify --strict --verbose "$app"
 ditto -c -k --keepParent "$app" dist/Artery-macOS-arm64.zip
 ditto -x -k dist/Artery-macOS-arm64.zip build/extracted
 codesign --verify --strict --verbose build/extracted/Artery.app
+binary=build/extracted/Artery.app/Contents/MacOS/Artery
+otool -L "$binary"
+# Some hosted Mac VMs have no Metal device. Detect support before launching.
+device=$(xcrun swift -e 'import Metal; print(MTLCreateSystemDefaultDevice()?.name ?? "")')
+if [[ -n "$device" ]]; then
+    echo "Rendering on $device"
+    "$binary" "$PWD/assets" --headless-render "$PWD/build/scan.png" --frames 12
+    test -s build/scan.png
+    sips -g pixelWidth -g pixelHeight build/scan.png
+else
+    echo "::notice::No Metal device on this runner. Signature and native tests passed, rendering unavailable."
+fi

@@ -13,6 +13,15 @@ if ($binary.VersionInfo.ProductName -ne 'Artery') { throw 'Missing Artery versio
 foreach ($name in 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'UNICODE-LICENSE.txt') {
     Copy-Item "$env:BLOOD_SDK\$name" "build\windows\licenses\blood-$name"
 }
+# Ship the one non-system import beside the app, even on a clean Windows PC.
+$runtime = Get-Item "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\vcruntime140.dll"
+if (@($runtime).Count -ne 1) { throw 'Expected the x64 Visual C++ redistributable' }
+$signature = Get-AuthenticodeSignature -FilePath $runtime.FullName
+if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notlike '*Microsoft Corporation*') {
+    throw 'Unexpected Visual C++ runtime signature'
+}
+Copy-Item $runtime.FullName build\windows\vcruntime140.dll
+Copy-Item packaging\VC-runtime.txt build\windows\licenses
 Compress-Archive -Path build\windows\* -DestinationPath dist\Artery-Windows-x64.zip
 & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VERSION" packaging\artery.iss
 # Install into an isolated runner directory and verify both download formats.
@@ -20,8 +29,23 @@ $target = Join-Path $env:RUNNER_TEMP 'artery-installed'
 $setup = Start-Process -FilePath dist\Artery-Windows-x64-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$target`"" -Wait -PassThru
 if ($setup.ExitCode -ne 0) { throw "Setup failed with exit code $($setup.ExitCode)" }
 Expand-Archive dist\Artery-Windows-x64.zip -DestinationPath build\portable
-foreach ($file in "$target\Artery.exe", 'build\portable\Artery.exe') {
-    if ((Get-FileHash $file).Hash -ne (Get-FileHash $binary.FullName).Hash) {
-        throw "Unexpected binary in $file"
+foreach ($file in Get-ChildItem build\windows -Recurse -File) {
+    $relative = [IO.Path]::GetRelativePath($binary.DirectoryName, $file.FullName)
+    $expected = (Get-FileHash $file.FullName).Hash
+    foreach ($root in $target, 'build\portable') {
+        if ((Get-FileHash (Join-Path $root $relative)).Hash -ne $expected) {
+            throw "Unexpected contents for $relative in $root"
+        }
     }
+}
+# Render the installed build with Direct3D's software adapter on the hosted VM.
+dumpbin.exe /dependents "$target\Artery.exe"
+$env:BLOOD_UI_FORCE_WARP = '1'
+$app = Start-Process -FilePath "$target\Artery.exe" -ArgumentList 'assets', '--headless-render', 'build/scan.png', '--frames', '12' -WorkingDirectory $PWD -PassThru
+if (-not $app.WaitForExit(45000)) {
+    $app.Kill()
+    throw 'Timed out rendering a scan in the installed app'
+}
+if ($app.ExitCode -ne 0 -or (Get-Item build\scan.png).Length -eq 0) {
+    throw "Artery failed to render a scan (exit $($app.ExitCode))"
 }

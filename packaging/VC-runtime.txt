@@ -1,0 +1,8 @@
+Microsoft Visual C++ Runtime
+Copyright Microsoft Corporation. All rights reserved.
+
+Artery for Windows includes an unmodified x64 vcruntime140.dll from the
+Microsoft Visual Studio redistributable directory. This component is subject
+to Microsoft's license terms. Updates ship with new Windows builds of Artery.
+
+https://learn.microsoft.com/visualstudio/releases/2022/redistribution#visual-c-runtime-files

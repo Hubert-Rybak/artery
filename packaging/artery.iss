@@ -26,6 +26,7 @@ WizardStyle=modern
 
 [Files]
 Source: "..\build\windows\Artery.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\build\windows\vcruntime140.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\build\windows\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]
