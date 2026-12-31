@@ -1,6 +1,6 @@
 Package {
     name: "artery"
-    version: "0.1.0"
+    version: "1.0.0"
     src: "src"
     entry: "artery.main"
     windows: Windows {
@@ -9,7 +9,9 @@ Package {
         description: "Artery disk usage analyzer"
     }
     // Wire the standard library's filesystem services at the entry point.
-    ffi: Ffi {}
+    ffi: Ffi {
+        windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+    }
     deps: [
         Dep {
             name: "bdu"

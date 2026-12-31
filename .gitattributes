@@ -5,3 +5,6 @@
 *.png binary
 *.ico binary
 vendor/bdu/** linguist-vendored
+*.yml text eol=lf
+*.ps1 text eol=lf
+*.iss text eol=lf

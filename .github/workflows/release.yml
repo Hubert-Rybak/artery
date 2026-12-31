@@ -1,0 +1,106 @@
+name: Desktop release
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*.*.*']
+    # GitHub only applies path filters to branch pushes. Validate packaging
+    # changes before a release. Every version tag gets a clean native build.
+    paths:
+      - '.github/workflows/release.yml'
+      - '.github/release/**'
+      - 'packaging/**'
+      - 'scripts/*-linux.sh'
+      - 'package.blood'
+      - 'package.lock'
+      - 'workspace.blood'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: Windows-x64, runner: windows-2025}
+          - {platform: macOS-arm64, runner: macos-15}
+          - {platform: Linux-x64, runner: ubuntu-24.04}
+          - {platform: Linux-arm64, runner: ubuntu-24.04-arm}
+    env:
+      BLOOD_CPU: generic
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(awk -F '"' '/^ *version: /{print $2; exit}' package.blood)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "v$version" ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match package version $version" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Install checksum-verified Blood SDK
+        shell: bash
+        run: bash .github/release/install-blood.sh
+
+      - name: Test, build and install Windows packages
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./.github/release/windows.ps1
+
+      - name: Test, build and verify the macOS app
+        if: runner.os == 'macOS'
+        run: bash .github/release/macos.sh
+
+      - name: Test, build and launch both Linux packages
+        if: runner.os == 'Linux'
+        run: bash .github/release/linux.sh
+
+      - name: Verify the dependency lock is unchanged
+        run: git diff --exit-code -- package.lock
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-${{ matrix.platform }}
+          path: dist/Artery-*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    name: Publish verified downloads
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: dist
+      - name: Check all packages and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/release/publish.sh

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Artery</string>
+    <key>CFBundleDisplayName</key><string>Artery</string>
+    <key>CFBundleIdentifier</key><string>com.github.hubert-rybak.artery</string>
+    <key>CFBundleExecutable</key><string>Artery</string>
+    <key>CFBundleIconFile</key><string>Artery.icns</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleVersion</key><string>@VERSION@</string>
+    <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+    <key>LSMinimumSystemVersion</key><string>15.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSDocumentsFolderUsageDescription</key><string>Artery reads file sizes in Documents to show disk usage.</string>
+    <key>NSDesktopFolderUsageDescription</key><string>Artery reads file sizes on the Desktop to show disk usage.</string>
+    <key>NSDownloadsFolderUsageDescription</key><string>Artery reads file sizes in Downloads to show disk usage.</string>
+    <key>NSNetworkVolumesUsageDescription</key><string>Artery reads file sizes when you scan a network volume.</string>
+    <key>NSRemovableVolumesUsageDescription</key><string>Artery reads file sizes when you scan an external drive.</string>
+</dict>
+</plist>
