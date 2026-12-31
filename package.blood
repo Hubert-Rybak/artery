@@ -10,7 +10,7 @@ Package {
     }
     // Native drive enumeration and capacity alongside the standard filesystem services.
     ffi: Ffi {
-        symbols: ["GetLogicalDrives", "GetDiskFreeSpaceExW", "statvfs"]
+        symbols: ["GetLogicalDrives", "GetDiskFreeSpaceExW", "statvfs", "statfs"]
         windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     deps: [

@@ -7,12 +7,20 @@ shareable extern service Volumes {
     priv fn drives() -> u32 = "GetLogicalDrives"
     @target(os: "windows")
     priv fn space(@ptr path: [u16], mut available: u64, mut total: u64, mut free: u64) -> i32 = "GetDiskFreeSpaceExW"
-    @target(os: "macos", os: "linux")
+    @target(os: "macos")
+    priv fn darwin_stat(@ptr path: [u8], @ptr mut out: [u64]) -> i32 = "statfs"
+    @target(os: "linux")
     priv fn stat(@ptr path: [u8], @ptr mut out: [u64]) -> i32 = "statvfs"
 }
 
 @derive(Copy)
 struct Capacity { total: u64 = 0, available: u64 = 0 }
+
+priv fn capacity_in_blocks(unit: u64, blocks: u64, free: u64) -> Capacity {
+    let total = unit.saturating_mul(blocks)
+    if total == std.u64.MAX || free > blocks { return Capacity {} }
+    Capacity { total, available: unit * free }
+}
 
 fn disk_capacity(path: str) -> Capacity needs { Volumes } {
     if path.len == 0 { return Capacity {} }
@@ -26,16 +34,24 @@ fn disk_capacity(path: str) -> Capacity needs { Volumes } {
         }
         return Capacity {}
     }
-    // statvfs on supported 64-bit Unix ABIs starts with bsize, frsize,
-    // blocks, bfree, bavail. Reserve more than the entire native record.
     let bytes = std.bytes.Bytes.with_capacity(path.len + 1)
     bytes.push_str(path)
     bytes.push_byte(0)
+    if std.os.target() is .MacOs {
+        // Apple Silicon uses the 64-bit statfs layout in sys/mount.h.
+        // The first word packs a 32-bit block size and I/O size, followed
+        // by 64-bit block counts. statvfs on Darwin has 32-bit counts.
+        let out = Vec.filled<u64>(512, 0)
+        let buf = out.slice_mut(0, 512)
+        if Volumes.darwin_stat(bytes.view_of(), mut buf) != 0 { return Capacity {} }
+        return capacity_in_blocks(out[0] & 0xFFFF_FFFFu64, out[1], out[3])
+    }
+    // 64-bit Linux statvfs starts with bsize, frsize, blocks, bfree, bavail.
     let out = Vec.filled<u64>(32, 0)
     let buf = out.slice_mut(0, 32)
     if Volumes.stat(bytes.view_of(), mut buf) != 0 { return Capacity {} }
     let unit = if out[1] > 0 { out[1] } else { out[0] }
-    Capacity { total: unit.saturating_mul(out[2]), available: unit.saturating_mul(out[4]) }
+    capacity_in_blocks(unit, out[2], out[4])
 }
 
 fn drive_letters(mask: u32) -> Vec<str> {
@@ -90,6 +106,14 @@ test "native disk capacity reports a nonempty volume for a temporary folder" {
         let tmp = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let space = disk_capacity(tmp.path())
-        assert space.total > 0 && space.total >= space.available
+        assert space.total > 0 && space.total < std.u64.MAX && space.total >= space.available
     }
+}
+
+
+test "volume accounting handles large disks and rejects overflow or invalid counters" {
+    let large = capacity_in_blocks(4096, 6_000_000_000, 2_500_000_000)
+    assert large.total == 24_576_000_000_000 && large.available == 10_240_000_000_000
+    assert capacity_in_blocks(4096, 23, 24).total == 0
+    assert capacity_in_blocks(4096, std.u64.MAX, 0).total == 0
 }
