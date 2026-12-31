@@ -5,6 +5,7 @@
 <p align="center"><strong>Following paths through your filesystem</strong></p>
 <p align="center">
   <a href="#download">Download</a> ·
+  <a href="docs/film.mp4">Watch the 21-second film</a> ·
   <a href="https://github.com/Hubert-Rybak/artery/releases/latest">Release notes</a> ·
   <a href="#explore-a-scan">Explore a scan</a> ·
   <a href="#how-artery-counts-space">Disk accounting</a> ·
