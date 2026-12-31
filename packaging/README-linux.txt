@@ -1,14 +1,19 @@
 Artery
 Following paths through your filesystem
 
-Open a terminal here and run ./artery or ./artery "/path/to/a/folder".
-The default folder is your home directory. Keep libwgpu_native.so next
+Run ./artery to choose a drive or folder. To scan a specific folder
+directly, run ./artery "/path/to/a/folder". Keep libwgpu_native.so next
 to the executable. No installation or administrator privileges are needed.
 
-Artery reads local file metadata. It never removes or changes scanned files.
-Click a folder to zoom in, or its chevron to expand a branch. Click a file
-and select Details for exact sizes. Press Ctrl+O to scan another folder,
-F5 to rescan and Escape to stop or return.
+The tree and map update as the scan runs. Click to select, double-click
+a folder to zoom in, or use its chevron to expand a branch. Details shows
+exact sizes. Press Ctrl+O to choose another folder, F5 to rescan and
+Escape to stop or return.
+
+After scanning, select a subfolder and choose Delete. Check the exact
+path before confirming. Permanent deletion skips the trash and removes
+the folder and all of its contents, including hidden files. It cannot
+be undone. The scan root is protected.
 
 This build targets Linux with glibc 2.38 or newer. It requires an X11 or
 Wayland session, Vulkan, FreeType, HarfBuzz, Fontconfig, xkbcommon and XCB.

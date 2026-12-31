@@ -1,6 +1,12 @@
 **Following paths through your filesystem**
 
-Explore disk space with a folder tree and interactive treemap. Find the largest files, compare file types, and switch between logical size and space on disk. Artery reads filesystem metadata and leaves your files unchanged.
+Artery 1.1.0 opens with a drive and folder chooser. Pick a location to see the tree and treemap fill in as the scanner works. You can stop a rescan and return to your last completed results.
+
+- Compare sizes in a compact folder tree with expandable branches, size bars and a volume free-space indicator.
+- Drag the divider or put the map below the tree. Switch between file type and depth colors, and toggle labels, the legend or 3D shading.
+- Click once to select a folder, double-click to zoom in, or use the chevron to expand in place.
+
+**Permanent folder deletion is available after scanning.** Select a subfolder and choose **Delete**. Review the path, size and item count. **Delete permanently** skips the trash and removes everything in that folder, including hidden items. This cannot be undone. Artery protects the scan root, checks the folder against the scan and refreshes the results after a deletion attempt.
 
 ### Choose a download
 

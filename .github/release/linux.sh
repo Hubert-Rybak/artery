@@ -33,3 +33,6 @@ done
 # Capture a real scan using the packaged renderer, including on the ARM runner.
 timeout 45s build/deb/usr/bin/artery "$PWD/assets" --headless-render build/scan.png --frames 12
 test -s build/scan.png
+# Starting without a path must render the chooser, even on a headless host.
+timeout 45s build/deb/usr/bin/artery --headless-render build/chooser.png --frames 12
+test -s build/chooser.png

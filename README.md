@@ -5,7 +5,7 @@
 <p align="center"><strong>Following paths through your filesystem</strong></p>
 <p align="center">
   <a href="#download">Download</a> ·
-  <a href="docs/film.mp4">Watch the 21-second film</a> ·
+  <a href="docs/film.mp4">Watch the 1.0 film</a> ·
   <a href="https://github.com/Hubert-Rybak/artery/releases/latest">Release notes</a> ·
   <a href="#explore-a-scan">Explore a scan</a> ·
   <a href="#how-artery-counts-space">Disk accounting</a> ·
@@ -13,9 +13,9 @@
   <a href="#contributing">Contributing</a>
 </p>
 
-Artery is a read-only desktop disk usage analyzer written in [Blood](https://github.com/anomalyco/blood). Pick a folder or a mounted volume to see where its space goes. Expand branches side by side, jump straight to the largest files, or follow a colored rectangle down to a single file.
+Artery is a desktop disk usage analyzer written in [Blood](https://github.com/anomalyco/blood). Choose a drive or folder and watch the directory tree and treemap grow as Artery scans. Expand branches side by side, find the largest files, or follow a colored rectangle down to a single file.
 
-Inspired by [WinDirStat](https://windirstat.net/) and [TreeSize](https://www.jam-software.com/treesize), Artery uses Blood’s native **ui.kit** controls and a GPU-rendered treemap. Scanning stays local. Artery reads filesystem metadata and leaves file contents alone.
+Inspired by [WinDirStat](https://windirstat.net/) and [TreeSize](https://www.jam-software.com/treesize), Artery uses Blood’s native **ui.kit** controls and a GPU-rendered treemap. Scanning reads local filesystem metadata. After a scan, you can [permanently delete a subfolder](#permanent-folder-deletion) from the app.
 
 ## Download
 
@@ -36,28 +36,42 @@ Windows requires Direct3D 12. The Windows installer and app are unsigned. The Ma
 
 *The Linux desktop app in Logical mode. The [sample library](scripts/sample.py) uses sparse files to demonstrate large sizes.*
 
-In a [warm Linux benchmark](PERFORMANCE.md), Artery scanned one million files, indexed their extensions and prepared the first treemap in a median **724 ms**. Actual times depend on the drive, filesystem and cache state.
+See the [benchmarks](PERFORMANCE.md) for timings and memory use on large folders. Device speed, filesystem and cache state affect results.
 
 ## Explore a scan
 
-With no argument Artery starts at your home folder. Pass a directory as the first argument to start elsewhere. Choose **Open folder** to switch roots.
+At launch, choose **Home folder** or a mounted drive, use **Browse…**, or enter a path and choose **Scan**. Opening Artery with a directory argument starts that scan directly. Choose **New scan** to switch locations.
+
+The first results appear while Artery is still working. The live view shows a sample of top-level entries, with smaller entries grouped in the treemap. Totals include entries outside the sample. Counts and sizes can change as the scanner reaches new folders and accounts for hard links. The status bar shows the active path and elapsed time. The complete tree, filters and folder actions become available when indexing finishes.
 
 | Goal | Action |
 | --- | --- |
 | Compare branches | Click a chevron in **Contents** to expand or collapse a directory in place. |
-| Zoom | Click a folder name or its map header. Click a parent in the path bar to jump back. **Up** selects the folder you just left, and **Root** returns to the start. |
+| Zoom | Double-click a folder in the tree or click its map header. Click a parent in the path bar to jump back. **Up** selects the folder you just left, and **Root** returns to the start. |
 | Find a large file | Open **Largest files** to rank all descendants of the current folder. Search by filename or click the column header to change the sort. |
 | Compare extensions | Open **File types** and select an extension. Legend colors filter by broader category. |
-| Inspect a path | Hover to preview it. Click a file or right-click an entry to select it, then choose **Details** for its full path, exact sizes, modification time and hard-link information. |
+| Inspect a path | Hover to preview it. Click a row or right-click a tile to select it, then choose **Details** for its full path, exact sizes, modification time and hard-link information. |
 | Locate an item | Use **Copy path**, **Reveal** in your file manager, or **Show in folder** to jump to the containing folder inside Artery. |
 | See what was missed | Click the errors and exclusions count to review affected paths. Select one to locate it in the tree. |
+| Adjust the view | Drag the divider to resize both panes. Choose **Right** or **Below** to place the treemap. In small windows, toggle **Below**. |
 | Refresh | **Rescan** starts again at the scan root. **Stop scan** keeps the previous completed snapshot. |
 
-**Shortcuts** &nbsp; Ctrl/Cmd+O opens a folder, Ctrl/Cmd+I shows details, Alt+Up goes to the parent, F5 rescans and Escape stops a scan or dismisses a filter or panel. Page Up, Page Down, Home and End move through long lists.
+**Shortcuts** &nbsp; Ctrl/Cmd+O opens the scan chooser, Ctrl/Cmd+I shows details, Alt+Up goes to the parent, F5 rescans and Escape stops a scan or dismisses a filter or panel. Page Up, Page Down, Home and End move through long lists.
 
 ### Reading the map
 
-Area compares the sizes of positive-sized entries. The current directory’s own overhead has no tile. Colors identify file categories. Folder headers surround nested tiles, and a collapsed folder takes the color of its largest category by bytes. Small siblings share a tile. Select a group or a numbered range to inspect its members in the list. Items with zero bytes remain in the list.
+Area compares the sizes of positive-sized entries. The current directory’s own overhead has no tile. During a scan the colors distinguish folders, files and grouped entries. Afterward, choose **File type** to color by category or **Depth** to see how deeply entries are nested. Toggle **Labels**, **Legend** and **3D shading** independently. Folder headers surround nested tiles, and a collapsed folder takes the color of its largest category by bytes. Small siblings share a tile. Select a group or a numbered range to inspect its members in the list. Items with zero bytes remain in the list.
+
+## Permanent folder deletion
+
+> [!WARNING]
+> **Delete permanently** skips the trash and recycle bin. It removes the selected folder and its contents, including hidden files. This cannot be undone.
+
+1. Wait for the scan to finish. In **Contents**, click a subfolder once to select it.
+2. Choose **Delete**, press the Delete key, or open **Details** and choose **Delete folder…**.
+3. Review the full path, size and item count. Choose **Cancel** or press Escape to back out. Choose **Delete permanently** to proceed.
+
+Artery protects the scan root and individual files. It checks folder and file identities against the scan, refuses incomplete subtrees and removes symbolic links without following their targets. A changed folder or a permissions error can stop removal. Deletion is not atomic. If it stops partway through, items already removed stay deleted. Artery reports the outcome and rescans the original location.
 
 ## How Artery counts space
 
@@ -69,7 +83,7 @@ Area compares the sizes of positive-sized entries. The current directory’s own
 
 ## Under the hood
 
-Artery uses the [bdu scanner](vendor/bdu/README.md) from Blood 0.0.28. It runs in a background task with work stealing, descriptor-relative traversal and a compact arena of names and node IDs. The UI receives progress while the worker builds the extension index and initial map. Navigating a completed scan uses the in-memory tree.
+Artery uses the [bdu scanner](vendor/bdu/README.md) from Blood 0.0.28. It runs in a background task with work stealing, descriptor-relative traversal and a compact arena of names and node IDs. The worker publishes bounded batches for the live view, including when a single directory holds many files. It builds the extension index and the final nested map in the background. Navigating a completed scan uses the in-memory tree.
 
 The [virtual list](src/scroll.blood) draws just the visible rows. [Treemap layout](src/map.blood) uses weighted binary splits and bounded nesting. [Search](src/actions.blood) filters previously ranked IDs in place as a query grows. See [performance notes](PERFORMANCE.md) for measurements and the standalone benchmark.
 

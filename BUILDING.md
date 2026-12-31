@@ -68,17 +68,17 @@ blood lint src/
 blood test --engine native
 ```
 
-The tests cover real temporary trees, links, zero-sized entries, grouped tiles, sort and search behavior, tree expansion, and scroll bounds. For UI changes, exercise a small window, an empty directory and a directory with many entries. Keep `package.lock` with changes to the dependency graph.
+The tests cover startup, live summaries, cancellation, real temporary trees, links, zero-sized entries, grouped tiles, sorting, search, tree expansion and scrolling. Deletion tests use temporary directories and include protected roots, changed contents, replacement files, Unicode names and external link targets. Use disposable fixtures for manual deletion checks. For UI changes, exercise a small window, an empty directory and a directory with many entries. Keep `package.lock` with changes to the dependency graph.
 
 To recreate the screenshot, run `python3 scripts/sample.py ./Workspace` on a filesystem that supports sparse files. Start Artery on `./Workspace`, choose **Logical** and expand **Video**. The script requires a new directory. Its 36 files have about 38 GiB of apparent size.
 
 ## Creating a release
 
-The [Desktop release workflow](.github/workflows/release.yml) builds on GitHub-hosted Windows x64, macOS ARM64, Linux x64 and Linux ARM64 runners. It verifies the SDK checksums, runs the native tests and packages each build. The Windows job installs the setup executable into a temporary directory, the macOS job verifies the extracted app’s signature, and each Linux job opens both packages under Xvfb. The packaged apps render a scan of the repository’s `assets` directory. The workflow saves those screenshots separately for review, skipping the render on Mac runners without a Metal device.
+The [Desktop release workflow](.github/workflows/release.yml) builds on GitHub-hosted Windows x64, macOS ARM64, Linux x64 and Linux ARM64 runners. It verifies the SDK checksums, runs the native tests and packages each build. The Windows job installs the setup executable into a temporary directory, the macOS job verifies the extracted app’s signature, and each Linux job opens both packages under Xvfb, cancels a deletion and then confirms it on a disposable directory. The Linux jobs also capture the startup chooser. The packaged apps render a scan of the repository’s `assets` directory. The workflow saves those screenshots separately for review, skipping the render on Mac runners without a Metal device.
 
 1. Update the version in [package.blood](package.blood) and review [the release notes](packaging/release-notes.md). Keep the `@TAG@` placeholder in asset URLs.
 2. Push the changes to `master`. A packaging change triggers a preview build. You can also use **Run workflow** in [GitHub Actions](https://github.com/Hubert-Rybak/artery/actions/workflows/release.yml) to test a branch.
-3. Once the preview succeeds, push the matching version tag, such as `v1.0.0`, at the tested commit. Tag builds run from scratch. Only a tag push can publish an official release.
+3. Once the preview succeeds, push the matching version tag, such as `v1.1.0`, at the tested commit. Tag builds run from scratch. Only a tag push can publish an official release.
 4. The publish job requires all seven packages. It generates `SHA256SUMS.txt`, uploads a draft, downloads the files again and compares them byte for byte before publication. A rerun can repair a draft. It refuses to overwrite an existing public release.
 
 When upgrading Blood, update [workspace.blood](workspace.blood), the [SDK checksums](.github/release/blood.sha256), the [Windows source pin](scripts/build-windows.ps1), [the scanner snapshot](vendor/bdu/README.md) and the dependency lock together.
