@@ -34,8 +34,10 @@ device=$(xcrun swift -e 'import Metal; print(MTLCreateSystemDefaultDevice()?.nam
 if [[ -n "$device" ]]; then
     echo "Rendering on $device"
     "$binary" "$PWD/assets" --headless-render "$PWD/build/scan.png" --frames 12
+    "$binary" --headless-render "$PWD/build/chooser.png" --frames 12
     test -s build/scan.png
-    sips -g pixelWidth -g pixelHeight build/scan.png
+    test -s build/chooser.png
+    sips -g pixelWidth -g pixelHeight build/scan.png build/chooser.png
 else
     echo "::notice::No Metal device on this runner. Signature and native tests passed, rendering unavailable."
 fi

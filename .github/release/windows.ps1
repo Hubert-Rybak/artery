@@ -41,11 +41,16 @@ foreach ($file in Get-ChildItem build\windows -Recurse -File) {
 # Render the installed build with Direct3D's software adapter on the hosted VM.
 dumpbin.exe /dependents "$target\Artery.exe"
 $env:BLOOD_UI_FORCE_WARP = '1'
-$app = Start-Process -FilePath "$target\Artery.exe" -ArgumentList 'assets', '--headless-render', 'build/scan.png', '--frames', '12' -WorkingDirectory $PWD -PassThru
-if (-not $app.WaitForExit(45000)) {
-    $app.Kill()
-    throw 'Timed out rendering a scan in the installed app'
-}
-if ($app.ExitCode -ne 0 -or (Get-Item build\scan.png).Length -eq 0) {
-    throw "Artery failed to render a scan (exit $($app.ExitCode))"
+foreach ($view in 'scan', 'chooser') {
+    $imagePath = "build/$view.png"
+    $arguments = @('--headless-render', $imagePath, '--frames', '12')
+    if ($view -eq 'scan') { $arguments = @('assets') + $arguments }
+    $app = Start-Process -FilePath "$target\Artery.exe" -ArgumentList $arguments -WorkingDirectory $PWD -PassThru
+    if (-not $app.WaitForExit(45000)) {
+        $app.Kill()
+        throw "Timed out rendering $view in the installed app"
+    }
+    if ($app.ExitCode -ne 0 -or (Get-Item $imagePath).Length -eq 0) {
+        throw "Artery failed to render $view (exit $($app.ExitCode))"
+    }
 }
