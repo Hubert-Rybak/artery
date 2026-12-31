@@ -1,0 +1,151 @@
+/// Artery's optional live view of the root. No references into a worker's
+/// growable buffers escape. The UI only ever borrows one slot at a time.
+/// These figures are provisional until the scanner reconciles hard links.
+namespace bdu
+
+pub struct PreviewRow {
+    name: str
+    dir: bool
+    bytes: u64
+}
+
+pub struct Preview {
+    rows: Vec<PreviewRow> = []
+    bytes: u64 = 0
+    files: u64 = 0
+    dirs: u64 = 0
+    errors: u64 = 0
+    excluded: u64 = 0
+}
+
+priv struct WorkerPreview {
+    totals: Preview = Preview {}
+    folders: std.Map<str, u64> = std.Map.new()
+    largest: Vec<PreviewRow> = []
+}
+
+priv const FOLDER_LIMIT: u64 = 256
+priv const FILE_LIMIT: u64 = 64
+
+priv fn add_folder(mut p: WorkerPreview, name: str, size: u64) {
+    let i = p.folders.get_str(name) ?? p.totals.rows.len()
+    if i < p.totals.rows.len() {
+        p.totals.rows[i].bytes = add_sat(p.totals.rows[i].bytes, size)
+    } else if p.totals.rows.len() < FOLDER_LIMIT {
+        p.folders.insert_str_view(name, p.totals.rows.len())
+        p.totals.rows.push(PreviewRow { name: name.clone(), dir: true, bytes: size })
+    }
+}
+
+/// Keep the smallest candidate at the root of a fixed-size min-heap.
+/// Most files never allocate a display name. Even strictly increasing
+/// file sizes need at most log2(FILE_LIMIT) swaps per replacement.
+priv fn add_file(mut p: WorkerPreview, raw: [u8], size: u64) {
+    let n = p.largest.len()
+    if n == FILE_LIMIT && size <= p.largest[0].bytes { return }
+    let item = PreviewRow { name: std.text.from_utf8_lossy(raw), dir: false, bytes: size }
+    if n < FILE_LIMIT {
+        p.largest.push(move item)
+        let i = n
+        while i > 0 {
+            let parent = (i - 1) / 2
+            if p.largest[parent].bytes <= size { break }
+            p.largest.swap(parent, i)
+            i = parent
+        }
+    } else {
+        p.largest[0] = move item
+        let i = 0u64
+        while i * 2 + 1 < n {
+            let child = i * 2 + 1
+            if child + 1 < n && p.largest[child + 1].bytes < p.largest[child].bytes { child += 1 }
+            if p.largest[child].bytes >= size { break }
+            p.largest.swap(child, i)
+            i = child
+        }
+    }
+}
+
+priv fn publish_error(prog: SlowProgress, wi: u64) {
+    if prog.cfg.preview { slow_slot(prog, wi).with(|mut slot: WorkerActiveSlot| { slot.preview.totals.errors += 1 }) }
+}
+
+priv fn root_branch(job: walk.DirJob) -> str {
+    let a = job.rel_off.to_u64()
+    let sep = if std.os.target() is .Windows { 92u8 } else { 47u8 }
+    let b = a
+    while b < job.full_len() && job.path_cstr.byte(b) != sep { b += 1 }
+    std.text.from_utf8_lossy(job.path_cstr.view_range(a, b))
+}
+
+priv fn publish_entries(s: TreeSink, job: walk.DirJob, prog: SlowProgress, wi: u64) {
+    let root = job.depth == 0
+    let lo = if s.sent > s.cur_entry_start { s.sent } else { s.cur_entry_start }
+    let hi = s.entries.len()
+    if hi <= lo { return }
+    let delta = Preview {}
+    for i in lo..hi {
+        let p = s.entries[i]
+        let flags = ItemFlags { bits: p.flags }
+        if flags.has(FLAG_READ_ERR) { delta.errors += 1 }
+        if !(flags.exclude() is .None) { delta.excluded += 1; continue }
+        if flags.kind() is .File { delta.files += 1 }
+        if flags.kind() is .Dir { delta.dirs += 1 }
+        delta.bytes = add_sat(delta.bytes, if prog.cfg.apparent { p.asize } else { p.dsize })
+    }
+    let branch = if root { "" } else { root_branch(job) }
+    slow_slot(prog, wi).with(|mut slot: WorkerActiveSlot| {
+        slot.preview.totals.bytes = add_sat(slot.preview.totals.bytes, delta.bytes)
+        slot.preview.totals.files += delta.files
+        slot.preview.totals.dirs += delta.dirs
+        slot.preview.totals.errors += delta.errors
+        slot.preview.totals.excluded += delta.excluded
+        if root {
+            for i in lo..hi {
+                let item = s.entries[i]
+                let flags = ItemFlags { bits: item.flags }
+                if !(flags.exclude() is .None) { continue }
+                let size = if prog.cfg.apparent { item.asize } else { item.dsize }
+                let a = s.cur_name_start + item.name_off.to_u64()
+                let raw = s.names.view_range(a, a + item.name_len.to_u64())
+                if flags.kind() is .Dir {
+                    if slot.preview.totals.rows.len() < FOLDER_LIMIT { add_folder(mut slot.preview, std.text.from_utf8_lossy(raw), size) }
+                } else { add_file(mut slot.preview, raw, size) }
+            }
+        } else { add_folder(mut slot.preview, branch, delta.bytes) }
+    })
+}
+
+/// Take a small, independent snapshot. Entries beyond the display budget
+/// still contribute to totals and appear as a single remainder in the map.
+pub fn SlowProgress.preview(prog: SlowProgress) -> Preview {
+    let out = Preview {}
+    let ids: std.Map<str, u64> = std.Map.new()
+    for i in 0..prog.cfg.workers {
+        let snap = slow_slot(prog, i).with(|mut slot: WorkerActiveSlot| -> Preview {
+            let result = slot.preview.totals.clone()
+            for f in slot.preview.largest { result.rows.push(f.clone()) }
+            result
+        })
+        out.files += snap.files
+        out.dirs += snap.dirs
+        out.bytes = add_sat(out.bytes, snap.bytes)
+        out.errors += snap.errors
+        out.excluded += snap.excluded
+        for row in move snap.rows {
+            if row.dir {
+                let k = ids.get_str(row.name) ?? out.rows.len()
+                if k < out.rows.len() {
+                    out.rows[k].bytes = add_sat(out.rows[k].bytes, row.bytes)
+                    continue
+                }
+                ids.insert_str_view(row.name, out.rows.len())
+            }
+            out.rows.push(move row)
+        }
+    }
+    out.rows.sort_unstable_by(|a: PreviewRow, b: PreviewRow| -> std.Ordering {
+        if a.bytes == b.bytes { a.name.cmp(b.name) } else { b.bytes.cmp(a.bytes) }
+    })
+    out
+}

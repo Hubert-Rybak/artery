@@ -226,6 +226,7 @@ pub fn WorkerScratch.new() -> WorkerScratch {
 }
 
 pub trait WalkSink {
+    fn publish(mut s: Self, job: walk.DirJob, prog: SlowProgress, wi: u64);
     fn want_mtime(s: Self) -> bool;
     fn on_open_err(mut s: Self, job: walk.DirJob, own_err: RawDirMeta);
     fn begin_dir(mut s: Self, job: walk.DirJob, own: RawDirMeta);

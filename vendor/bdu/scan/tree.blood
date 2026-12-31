@@ -23,6 +23,8 @@ pub struct PackedEntry { dsize: u64, asize: u64, aux: u32, name_off: u32, name_l
 pub struct EntryExtra { dev: u64, ino: u64, mtime: i64, nlink: u32, child_ticket: u32, errno_code: i32 }
 
 pub struct TreeSink {
+    priv sent: u64 = 0,
+    priv identities: Vec<u64> = [],
     spans: Vec<ScannedDirSpan>, entries: Vec<PackedEntry>, extras: Vec<EntryExtra>, names: std.bytes.Bytes,
     cur_own: RawDirMeta, cur_entry_start: u64, cur_name_start: u64, deref: bool, track_inodes: bool,
 }
@@ -50,6 +52,10 @@ priv fn unpack_entry(p: PackedEntry, extras: [EntryExtra]) -> RawEntry {
 }
 
 impl WalkSink for TreeSink {
+    fn publish(mut s: Self, job: walk.DirJob, prog: SlowProgress, wi: u64) {
+        publish_entries(s, job, prog, wi)
+        s.sent = s.entries.len()
+    }
     fn want_mtime(s: Self) -> bool { true }
     fn on_open_err(mut s: Self, job: walk.DirJob, own_err: RawDirMeta) {
         s.spans.push(ScannedDirSpan { ticket: job.ticket, own: own_err, entry_start: s.entries.len(), entry_len: 0u64, name_start: s.names.len(), name_len: 0u64 })
@@ -75,6 +81,7 @@ impl WalkSink for TreeSink {
             xi
         } else { clamp_mtime_u32(e.mtime) }
         let idx: u64 = s.entries.len()
+        s.identities.push(e.ino)
         s.entries.push(PackedEntry { dsize: e.dsize, asize: e.asize, aux, name_off: noff, name_len: raw_leaf.len.to_u16(), flags })
         idx
     }
@@ -174,6 +181,8 @@ priv fn apply_tree_outputs(mut sc: Scanner, mut tree: Tree, outs: Vec<TreeWorker
         sc.ticket_nodes.reserve(tk_cap - sc.ticket_nodes.len())
         while sc.ticket_nodes.len() < tk_cap { sc.ticket_nodes.push(ROOT_ID) }
     }
+    if tree.identities.len() == 0 { tree.identities.push(tree.root_ino) }
+    tree.identities.reserve(total_entries)
     tree.nodes.reserve(total_entries)
     tree.children.reserve(total_entries)
     tree.names.bytes.reserve(total_names)
@@ -189,6 +198,8 @@ priv fn apply_tree_outputs(mut sc: Scanner, mut tree: Tree, outs: Vec<TreeWorker
         let sr: SpanRef = refs[i]
         let w_sink: view TreeSink = outs[sr.worker_idx.to_u64()].sink
         let sp: ScannedDirSpan = w_sink.spans[sr.span_idx.to_u64()]
+        // apply_packed_span appends one Node per entry, in this order.
+        for j in sp.entry_start..sp.entry_start + sp.entry_len { tree.identities.push(w_sink.identities[j]) }
         tree.apply_packed_span(
             sp.own,
             w_sink.entries.view_of()[sp.entry_start..(sp.entry_start + sp.entry_len)],

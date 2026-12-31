@@ -418,6 +418,7 @@ pub const TUI_FD_RESERVE: u64 = 7u64
 
 @align(64)
 pub struct WorkerActiveSlot {
+    priv preview: WorkerPreview = WorkerPreview {},
     path: std.bytes.Bytes,
     entered_ns: u64,
     active: bool,
@@ -457,7 +458,7 @@ priv fn quad_slot(q: SlowQuad, sub: u64) -> view std.sync.Mutex<WorkerActiveSlot
 }
 
 @derive(Copy)
-pub struct SlowCfg { enabled: bool, workers: u64, start_ns: u64, interval_ns: u64 }
+pub struct SlowCfg { preview: bool = false, apparent: bool = false, enabled: bool, workers: u64, start_ns: u64, interval_ns: u64 }
 
 /// Cache-line-isolated per-worker active-path tracker (`walk.MAX_WORKERS = 32` inline slots;
 /// zero heap allocation when `enabled == false`, 512 B pre-sized per active worker when enabled).
@@ -549,7 +550,10 @@ pub fn SlowProgress.restart(mut prog: SlowProgress, start_ns: u64) {
     prog.scanned_files.store(0u64, std.sync.Ordering.Relaxed)
     prog.scanned_dirs.store(0u64, std.sync.Ordering.Relaxed)
     prog.scanned_bytes.store(0u64, std.sync.Ordering.Relaxed)
-    for i in 0..prog.cfg.workers { SlowProgress.clear_active(prog, i) }
+    for i in 0..prog.cfg.workers {
+        SlowProgress.clear_active(prog, i)
+        if prog.cfg.preview { slow_slot(prog, i).with(|mut sl: WorkerActiveSlot| { sl.preview = WorkerPreview {} }) }
+    }
     prog.cancelled.store(0u32, std.sync.Ordering.Release)
     prog.finished.store(0u32, std.sync.Ordering.Release)
 }
