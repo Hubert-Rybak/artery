@@ -23,7 +23,7 @@ else
     printf '%s  %s\n' "$expected" "$archive" | sha256sum --check
 fi
 if [[ $RUNNER_OS == Windows ]]; then
-    unzip -q "$archive" -d "$sdk"
+    (cd "$sdk" && 7z x -y -bso0 -bsp0 "$asset")
     "$sdk/bin/blood.exe" --version
     cygpath -w "$sdk/bin" >> "$GITHUB_PATH"
     echo "BLOOD_SDK=$(cygpath -w "$sdk")" >> "$GITHUB_ENV"
