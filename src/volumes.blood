@@ -1,0 +1,95 @@
+/// Discover scan roots without probing each disk (a disconnected share
+/// must not hold up the chooser). Capacity is queried on the scan worker.
+namespace artery
+
+shareable extern service Volumes {
+    @target(os: "windows")
+    priv fn drives() -> u32 = "GetLogicalDrives"
+    @target(os: "windows")
+    priv fn space(@ptr path: [u16], mut available: u64, mut total: u64, mut free: u64) -> i32 = "GetDiskFreeSpaceExW"
+    @target(os: "macos", os: "linux")
+    priv fn stat(@ptr path: [u8], @ptr mut out: [u64]) -> i32 = "statvfs"
+}
+
+@derive(Copy)
+struct Capacity { total: u64 = 0, available: u64 = 0 }
+
+fn disk_capacity(path: str) -> Capacity needs { Volumes } {
+    if path.len == 0 { return Capacity {} }
+    if std.os.target() is .Windows {
+        let dir = std.sys.utf8_to_utf16_nul(path)
+        let available = 0u64
+        let total = 0u64
+        let free = 0u64
+        if Volumes.space(dir.view_of(), mut available, mut total, mut free) != 0 {
+            return Capacity { total, available }
+        }
+        return Capacity {}
+    }
+    // statvfs on supported 64-bit Unix ABIs starts with bsize, frsize,
+    // blocks, bfree, bavail. Reserve more than the entire native record.
+    let bytes = std.bytes.Bytes.with_capacity(path.len + 1)
+    bytes.push_str(path)
+    bytes.push_byte(0)
+    let out = Vec.filled<u64>(32, 0)
+    let buf = out.slice_mut(0, 32)
+    if Volumes.stat(bytes.view_of(), mut buf) != 0 { return Capacity {} }
+    let unit = if out[1] > 0 { out[1] } else { out[0] }
+    Capacity { total: unit.saturating_mul(out[2]), available: unit.saturating_mul(out[4]) }
+}
+
+fn drive_letters(mask: u32) -> Vec<str> {
+    let list: Vec<str> = []
+    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    for i in 0..26u64 {
+        if mask & (1u32 << i.to_u32()) != 0 { list.push("${letters[i..i+1]}:\\") }
+    }
+    list
+}
+
+fn linux_mounts(text: str) -> Vec<str> {
+    let list: Vec<str> = ["/"]
+    for row in text.split("\n") {
+        let fields = row.split(" ")
+        if fields.len() < 7 { continue }
+        let mount = fields[4]
+        if mount == "/" || !mount.starts_with("/") || mount.starts_with("/proc/") || mount.starts_with("/sys/")
+            || mount.starts_with("/dev/") || mount.starts_with("/etc/") { continue }
+        // mountinfo ends with the filesystem type, source and options.
+        let source = fields[fields.len() - 2]
+        if !(source.starts_with("/dev/") || mount.starts_with("/media/") || mount.starts_with("/mnt/")
+            || mount.starts_with("/run/media/") || mount == "/mnt" || mount == "/media") { continue }
+        let path = std.text.replace(std.text.replace(mount, "\\040", " "), "\\134", "\\")
+        if !list.contains(path) { list.push(path) }
+    }
+    list
+}
+
+fn mounted_roots() -> Vec<str> needs { Volumes, std.sys.Fs } {
+    if std.os.target() is .Windows { return drive_letters(Volumes.drives()) }
+    if std.os.target() is .Linux {
+        return linux_mounts(std.sys.Fs.read_text("/proc/self/mountinfo") ?? "")
+    }
+    let roots: Vec<str> = ["/"]
+    let entries = std.sys.Fs.list("/Volumes") ?? []
+    for item in entries {
+        if item.kind is .Dir { roots.push(std.path.join_in(.Posix, "/Volumes", item.name)) }
+    }
+    roots
+}
+
+test "drive letters and Linux mount points are grouped without probing disks" {
+    let list = drive_letters(0x0200000du32)
+    assert list.len() == 4 && list[0] == "A:\\" && list[1] == "C:\\" && list[3] == "Z:\\"
+    let roots = linux_mounts("1 0 0:1 / / rw - ext4 /dev/x rw\n2 1 0:2 / /proc rw - proc proc rw\n3 1 0:3 / /media/Big\\040Disk rw - vfat /dev/y rw\n4 1 0:4 / /run/media/user/Data rw - fuse data rw")
+    assert roots.len() == 3 && roots[1] == "/media/Big Disk" && roots[2] == "/run/media/user/Data"
+}
+
+test "native disk capacity reports a nonempty volume for a temporary folder" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc, Volumes } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let space = disk_capacity(tmp.path())
+        assert space.total > 0 && space.total >= space.available
+    }
+}

@@ -1,0 +1,199 @@
+/// Permanent deletion only applies to a confirmed, complete subtree.
+/// Every path below the scan root is resolved one component at a time
+/// against pinned directory descriptors. Never ask a shell or the OS to
+/// recursively follow a string path.
+namespace artery
+
+@derive(Copy, Eq)
+enum Removal { Idle, Confirm(bdu.NodeId), Queued(bdu.NodeId), Running }
+
+fn removable(t: bdu.Tree, id: bdu.NodeId) -> bool {
+    if id == bdu.ROOT_ID || id.raw.to_u64() >= t.nodes.len() || !t.is_dir(id) { return false }
+    let n = t.nodes[id.raw.to_u64()]
+    n.flags.exclude() is .None && !n.flags.has(bdu.FLAG_READ_ERR) && !t.is_deleted(id)
+        && t.dirs[n.aux.to_u64()].scan_state == bdu.SCAN_DONE
+}
+
+fn delete_path(t: bdu.Tree, id: bdu.NodeId) -> str {
+    if !removable(t, id) { return "" }
+    let path = std.bytes.Bytes.new()
+    t.push_path_into(id, mut path)
+    let text = path.to_str() ?? ""
+    // A name that can't be represented faithfully in the confirmation
+    // must not be mangled into a different, apparently safe name.
+    if text != std.text.escape_term_hazards(text) { return "" }
+    text
+}
+
+fn request_delete(mut s: State) {
+    if s.busy || s.pending || s.choosing || s.picking || s.inspecting || !(s.removal is .Idle) { return }
+    let path = delete_path(s.tree, s.selected)
+    if path.len == 0 {
+        s.status = "Choose a scanned subfolder with a readable path."
+        return
+    }
+    s.location = ui.TextField { value: path, read_only: true }
+    s.removal = .Confirm(s.selected)
+}
+
+@derive(Copy)
+priv enum Refusal { Changed, Incomplete, Mount }
+
+priv fn raw_leaf(t: bdu.Tree, id: bdu.NodeId) -> [u8] {
+    let n = t.nodes[id.raw.to_u64()]
+    let off = n.name_off.raw.to_u64()
+    t.names.bytes.view_range(off, off + n.name_len.to_u64())
+}
+
+priv fn check_directory(t: bdu.Tree, id: bdu.NodeId, dev: u64, ino: u64) fails { Refusal } {
+    let info = t.dirs[t.nodes[id.raw.to_u64()].aux.to_u64()]
+    if dev != t.devs[0] || info.dev_idx != 0 { fail Refusal.Mount }
+    if ino == 0 || info.ino != ino { fail Refusal.Changed }
+}
+
+priv fn check_handle(t: bdu.Tree, id: bdu.NodeId, fd: std.os.DirFd, root_mount: u64) -> u64
+    needs { std.os.Libc } fails { std.os.Errno, Refusal } {
+    if std.os.target() is .Linux {
+        // Linux reports stx_mnt_id in the first reserved 64-bit slot of
+        // Blood 0.0.28's statx layout. This also distinguishes bind mounts
+        // which share their parent's device number.
+        let mask = 0x1000u32
+        let sx = std.os.zero_statx()
+        fd.statx_self(std.os.STATX_INO | mask, mut sx)?
+        check_directory(t, id, sx.dev(), sx.ino)?
+        if (sx.mask & mask) == 0 || (id != bdu.ROOT_ID && sx.spare[0] != root_mount) {
+            fail Refusal.Mount
+        }
+        return sx.spare[0]
+    }
+    let scratch = std.os.zero_statx()
+    let meta = bdu.stat_open_dir(fd, mut scratch, true)?
+    check_directory(t, id, meta.dev, meta.ino)?
+    0
+}
+
+priv fn open_checked(t: bdu.Tree, id: bdu.NodeId) -> std.os.DirFd
+    needs { std.os.Libc } fails { std.os.Errno, Refusal } {
+    let path: Vec<bdu.NodeId> = []
+    let cur = id
+    while cur != bdu.ROOT_ID {
+        if !removable(t, cur) { fail Refusal.Incomplete }
+        path.push(cur)
+        cur = t.nodes[cur.raw.to_u64()].parent
+    }
+    let root = std.os.DirFd.open_path_bytes(t.root_path, false)?
+    loop (fd: std.os.DirFd = move root, node: bdu.NodeId = bdu.ROOT_ID, mount: u64 = 0u64, n: u64 = path.len()) {
+        let volume = try { check_handle(t, node, fd, mount)? } catch {
+            std.os.Errno { code } => { std.os.DirFd.close_quiet(move fd); fail std.os.Errno { code } }
+            Refusal.Changed => { std.os.DirFd.close_quiet(move fd); fail Refusal.Changed }
+            Refusal.Mount => { std.os.DirFd.close_quiet(move fd); fail Refusal.Mount }
+            Refusal.Incomplete => { std.os.DirFd.close_quiet(move fd); fail Refusal.Incomplete }
+        }
+        if n == 0 { break fd }
+        let child = path[n - 1]
+        let next = try {
+            let leaf = raw_leaf(t, child)
+            std.os.validate_single_leaf_bytes_in(std.os.windows(), leaf)?
+            fd.open_dir_at_nofollow_bytes(leaf)?
+        } catch {
+            std.os.Errno { code } => { std.os.DirFd.close_quiet(move fd); fail std.os.Errno { code } }
+        }
+        std.os.DirFd.close_quiet(move fd)
+        continue(move next, child, volume, n - 1)
+    }
+}
+
+/// Compare the kind again immediately before unlinking, including links
+/// (the link itself is removed, never the object it points at).
+priv fn verify_entry(t: bdu.Tree, id: bdu.NodeId, parent: std.os.DirFd)
+    needs { std.os.Libc } fails { std.os.Errno, Refusal } {
+    let node = t.nodes[id.raw.to_u64()]
+    if !(node.flags.exclude() is .None) || node.flags.has(bdu.FLAG_READ_ERR) { fail Refusal.Incomplete }
+    let leaf = raw_leaf(t, id)
+    std.os.validate_single_leaf_bytes_in(std.os.windows(), leaf)?
+    let st = parent.fstatat_bytes(leaf, bdu.STAT_FLAGS)?
+    if bdu.mode_to_kind(std.sys.stat_mode(st)) != node.flags.kind() { fail Refusal.Changed }
+    if std.sys.stat_dev(st) != t.devs[0] { fail Refusal.Mount }
+    if t.is_dir(id) {
+        check_directory(t, id, std.sys.stat_dev(st), std.sys.stat_ino(st))?
+        return
+    }
+    let i = id.raw.to_u64()
+    if i >= t.identities.len() || t.identities[i] == 0 || t.identities[i] != std.sys.stat_ino(st) {
+        fail Refusal.Changed
+    }
+    if node.flags.has(bdu.FLAG_HARDLINK) {
+        let rec = t.hl.recs[node.aux.to_u64()]
+        if rec.ino != std.sys.stat_ino(st) || (rec.has_mtime && rec.mtime != std.sys.stat_mtime(st).sec)
+            || (node.flags.kind() is .File && rec.asize != bdu.stat_apparent_bytes(st)) { fail Refusal.Changed }
+    } else if node.flags.kind() is .File {
+        if bdu.stat_apparent_bytes(st) != node.asize || bdu.clamp_mtime_u32(std.sys.stat_mtime(st).sec) != node.aux {
+            fail Refusal.Changed
+        }
+    }
+}
+
+/// Validate the full tree before the first unlink. Check for extra names
+/// as well as replaced or missing ones. Keep just a directory worklist so
+/// memory follows the folder count and open handles stay bounded by two.
+priv fn preflight(t: bdu.Tree, target: bdu.NodeId) -> Vec<bdu.NodeId>
+    needs { std.os.Libc } fails { std.os.Errno, Refusal } {
+    if delete_path(t, target).len == 0 { fail Refusal.Incomplete }
+    let dirs: Vec<bdu.NodeId> = [target]
+    let buf = std.bytes.Bytes.zeroed(32768)
+    let i = 0u64
+    while i < dirs.len() {
+        let id = dirs[i]
+        let fd = open_checked(t, id)?
+        defer std.os.DirFd.close_quiet(move fd)
+        let (a, b) = span(t, id)
+        let cursor = std.os.DirCursor.new()
+        let count = 0u64
+        while cursor.next(fd, mut buf, 32768)? is .Some(_) { count += 1 }
+        if count != b - a { fail Refusal.Changed }
+        for j in a..b {
+            let item = t.children[j]
+            verify_entry(t, item, fd)?
+            if t.is_dir(item) { dirs.push(item) }
+        }
+        i += 1
+    }
+    dirs
+}
+
+priv fn unlink_entry(t: bdu.Tree, id: bdu.NodeId, parent: std.os.DirFd, done: std.sync.Atomic<u64>)
+    needs { std.os.Libc } fails { std.os.Errno, Refusal } {
+    verify_entry(t, id, parent)?
+    let flag = if t.is_dir(id) { std.os.AT_REMOVEDIR } else { 0 }
+    parent.unlink_at_bytes(raw_leaf(t, id), flag)?
+    let _ = done.fetch_add(1, .Relaxed)
+}
+
+priv fn erase(t: bdu.Tree, target: bdu.NodeId, done: std.sync.Atomic<u64>)
+    needs { std.os.Libc } fails { std.os.Errno, Refusal } {
+    let dirs = preflight(t, target)?
+    let i = dirs.len()
+    while i > 0 {
+        i -= 1
+        let id = dirs[i]
+        let fd = open_checked(t, id)?
+        defer std.os.DirFd.close_quiet(move fd)
+        let (a, b) = span(t, id)
+        for j in a..b { unlink_entry(t, t.children[j], fd, done)? }
+    }
+    let parent = open_checked(t, t.nodes[target.raw.to_u64()].parent)?
+    defer std.os.DirFd.close_quiet(move parent)
+    unlink_entry(t, target, parent, done)?
+}
+
+fn remove_folder(t: bdu.Tree, id: bdu.NodeId, done: std.sync.Atomic<u64>) -> str needs { std.os.Libc } {
+    try {
+        erase(t, id, done)?
+        ""
+    } catch {
+        Refusal.Changed => "Contents changed since the scan"
+        Refusal.Mount => "Unable to verify the filesystem boundary"
+        Refusal.Incomplete => "The folder contains unreadable or excluded items"
+        std.os.Errno { code } => "Filesystem error (${std.os.Errno.name(std.os.Errno { code })})"
+    }
+}

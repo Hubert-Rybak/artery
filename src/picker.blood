@@ -1,0 +1,111 @@
+namespace artery
+
+fn picker(mut v: ui.View<Msg>, s: State, width: f32) {
+    let flavor = std.path.host_flavor()
+    let height = v.height() - (if s.status.len > 0 { 238.0 } else { 208.0 })
+    v.col("picker", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets.xy(42.0, 20.0) }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+            brand(mut v)
+            v.space()
+            chip(mut v, "close", "Cancel", .Cancel, false)
+            chip(mut v, "accept", "Scan folder", .Accept, true)
+        }
+        label(mut v, "Choose a folder", 22.0, ui.FACE_SEMIBOLD, INK)
+        v.row("path", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            small(mut v, "home", "Home", .Visit(s.home.clone()))
+            let up = std.path.parent_in(flavor, s.draft) ?? s.draft.clone()
+            small(mut v, "up", "↑  Up", .Visit(up))
+            let st = input_style(mut v)
+            v.field("folder", "Folder path", s.draft, ui.FieldSpec { style: st }, |move p| Msg.Edit(move p))
+            small(mut v, "go", "Go", .Visit(s.draft.clone()))
+        }
+        if s.status.len > 0 { label(mut v, s.status, 13.0, ui.FACE_MEDIUM, CORAL) }
+        let panel = v.style(ui.Style { bg: .Some(rgb(PANEL)), radius: 10.0 })
+        let row = v.style(ui.Style { hover_bg: .Some(rgb(HOVER)), radius: 6.0 })
+        let range = visible(s.picker_offset, s.folders.len(), height, 38.0)
+        let window = v.open_row("window", ui.Box { h: .Fill, style: panel, pad: ui.Insets.all(12.0) })
+        v.col("dirs", ui.Box { h: .Fill }) { mut v =>
+            if s.folders.len() == 0 { label(mut v, "No subfolders", 13.0, ui.FACE_MEDIUM, MUTED) }
+            for i in range.first..range.end {
+                let folder = s.folders[i]
+                v.row_ix(i, ui.Box { h: .Fixed(38.0), style: row, gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                    v.on_click(.Visit(std.path.join_in(flavor, s.listed, folder)))
+                    folder_icon(mut v, GOLD)
+                    let text = fit(mut v, folder, width - 220.0, 14.0, ui.FACE_MEDIUM)
+                    label(mut v, text, 14.0, ui.FACE_MEDIUM, INK)
+                }
+            }
+        }
+        scrollbar(mut v, range)
+        v.end(move window)
+        scrolling(mut v, range, s.picker_offset, 38.0)
+        v.key(.Enter, ui.Mods {}, .Accept)
+    }
+}
+
+fn shortcut(mut v: ui.View<Msg>, i: u64, title: str, path: str, width: f32, icon: Glyph) {
+    let st = v.style(ui.Style { hover_bg: .Some(rgb(HOVER)), radius: 5.0 })
+    v.row_ix(i, ui.Box { style: st, h: .Fixed(46.0), align: .Center, gap: 12.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        v.on_click(.Start(path.clone()))
+        v.describe_click_label("Scan ${path}")
+        glyph(mut v, "icon", icon, BLUE)
+        let text = fit(mut v, title, width * 0.34, 14.0, ui.FACE_SEMIBOLD)
+        label(mut v, text, 14.0, ui.FACE_SEMIBOLD, INK)
+        v.space()
+        let folder = fit(mut v, bdu.human_sanitize_str(path), width * 0.46, 13.0, ui.FACE_REGULAR, true)
+        label(mut v, folder, 13.0, ui.FACE_REGULAR, MUTED)
+        label(mut v, "›", 20.0, ui.FACE_MEDIUM, BLUE)
+    }
+}
+
+fn welcome(mut v: ui.View<Msg>, s: State, w: f32) {
+    let card = v.style(ui.Style { bg: .Some(rgb(BG)), border_w: 1.0, border: .Some(rgb(LINE)), radius: 10.0 })
+    let backdrop = v.style(ui.Style { bg: .Some(rgb(PANEL)) })
+    let width = std.f32.clamp(w - 76.0, 420.0, 642.0)
+    let available = v.height() - (if s.status.len > 0 { 368.0 } else { 332.0 })
+    let count = s.volumes.len() + 1
+    let list_h = std.f32.clamp(count.to_f32() * 46.0, 46.0, std.f32.clamp(available, 92.0, 322.0))
+    let range = visible(s.picker_offset, count, list_h, 46.0)
+    v.col("welcome", ui.Box { style: backdrop, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("choose", ui.Box { style: card, pad: ui.Insets.all(30.0), w: .Fixed(width), h: .Hug, gap: 16.0 }) { mut v =>
+            v.row("top", ui.Box { align: .Center, gap: 10.0, h: .Fixed(32.0) }) { mut v =>
+                brand(mut v)
+                v.space()
+                if s.tree.root_path.len > 0 { small(mut v, "back", "Back to scan", .Cancel) }
+                else { label(mut v, "Following paths through your filesystem", 13.0, ui.FACE_REGULAR, MUTED) }
+            }
+            block(mut v, "rule", width - 60.0, 1.0, 0.0, LINE)
+            label(mut v, "Choose a drive or folder to scan", 22.0, ui.FACE_SEMIBOLD, INK)
+            if s.status.len > 0 {
+                let info = fit(mut v, s.status, width - 66.0, 13.0, ui.FACE_MEDIUM)
+                label(mut v, info, 13.0, ui.FACE_MEDIUM, CORAL)
+            }
+            let pane = v.style(ui.Style { bg: .Some(rgb(PANEL)), radius: 6.0 })
+            let places = v.open_row("places", ui.Box { style: pane, h: .Fixed(list_h), w: .Fill })
+            v.col("shortcuts", ui.Box { h: .Fill }) { mut v =>
+                for i in range.first..range.end {
+                    if i == 0 { shortcut(mut v, i, "Home folder", s.home, width, .Home) }
+                    else {
+                        let path = s.volumes[i - 1]
+                        let title = if path == "/" { "System drive" }
+                            else if std.os.windows() { "Drive ${path[0..2]}" }
+                            else { std.path.file_name_in(std.path.host_flavor(), path) ?? "Volume" }
+                        shortcut(mut v, i, title, path, width, .Drive)
+                    }
+                }
+            }
+            scrollbar(mut v, range)
+            v.end(move places)
+            scrolling(mut v, range, s.picker_offset, 46.0)
+            v.row("pick", ui.Box { align: .Center, gap: 9.0, h: .Fixed(36.0) }) { mut v =>
+                let st = input_style(mut v)
+                v.field("path", "Enter a folder path", s.draft, ui.FieldSpec { style: st }, |move p| Msg.Edit(move p))
+                chip(mut v, "browse", "Browse…", .Browse, false)
+                ui.kit.button(mut v, "scan", "Scan", ui.kit.ButtonStyle { kind: .Primary, disabled: s.draft.len == 0 }, .Light, .Accept)
+            }
+        }
+        v.key(.Enter, ui.Mods {}, .Accept)
+        v.key(.Char { ch: 'o' }, ui.Mods { ctrl: true }, .Browse)
+        v.key(.Char { ch: 'o' }, ui.Mods { cmd: true }, .Browse)
+    }
+}

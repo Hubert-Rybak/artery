@@ -1,83 +1,110 @@
 namespace artery
 
+const ROW_H: f32 = 26.0
+
 fn ext_label(s: State, key: u64) -> str {
     let ext = s.idx.labels[key]
     if ext.len == 0 { "No extension" } else { ".${ext}" }
 }
 
-fn table_row(mut v: ui.View<Msg>, s: State, i: u64, w: f32, mut hover: bdu.NodeId) {
+fn size_cell(mut v: ui.View<Msg>, bytes: u64, total: u64) {
+    v.stack("size", ui.Box { w: .Fixed(85.0), h: .Fixed(20.0) }) { mut v =>
+        let part = bdu.scale_ratio(bytes, total, 1000, true)
+        if part > 0 {
+            let width = std.f32.clamp(85.0 * part.to_f32() / 1000.0, 1.0, 85.0)
+            block(mut v, "weight", width, 20.0, 0.0, 0xffe6a3)
+        }
+        v.row("value", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            right(mut v, "bytes", human(bytes), 81.0, INK)
+        }
+    }
+    right(mut v, "share", if bytes > total { "—" } else { pct(bytes, total) }, 53.0, MUTED)
+}
+
+fn row_title(mut v: ui.View<Msg>, text: str, dir: bool, w: f32, ink: u32) {
+    let face = if dir { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+    let display = fit(mut v, text, w, 13.0, face)
+    label(mut v, display, 13.0, face, ink)
+    v.space()
+}
+
+fn summary_row(mut v: ui.View<Msg>, s: State, w: f32, total: u64) {
+    let st = v.style(ui.Style { bg: .Some(rgb(if !scanning(s) && s.selected == s.current { SELECTED } else { HOVER })) })
+    v.row("total", ui.Box { w: .Fixed(w), h: .Fixed(ROW_H), style: st, gap: 5.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        if !scanning(s) { v.on_click(.Select(s.current)) }
+        folder_icon(mut v, GOLD)
+        let text = if scanning(s) { std.path.file_name_in(std.path.host_flavor(), s.path) ?? s.path.clone() }
+            else { name(s.tree, s.current) }
+        row_title(mut v, bdu.human_sanitize_str(text), true, w - 196.0, INK)
+        size_cell(mut v, total, total)
+    }
+}
+
+fn preview_row(mut v: ui.View<Msg>, s: State, i: u64, width: f32) {
+    let r = s.live.totals.rows[i]
+    v.row_ix(i, ui.Box { h: .Fixed(ROW_H), align: .Center, gap: 5.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        v.spacer("branch", .Fixed(16.0), .Hug)
+        if r.dir { folder_icon(mut v, GOLD) } else { file_icon(mut v, PALETTE[3]) }
+        row_title(mut v, bdu.human_sanitize_str(r.name), r.dir, width - 217.0, INK)
+        size_cell(mut v, r.bytes, s.live.totals.bytes)
+    }
+}
+
+fn table_row(mut v: ui.View<Msg>, s: State, i: u64, w: f32, total: u64, mut hover: bdu.NodeId) {
     let types = s.tab == 2
     let id = if types { s.current } else { s.results[i] }
     let flags = s.tree.nodes[id.raw.to_u64()].flags
     let dir = !types && s.tree.is_dir(id)
-    let k = if types { s.folder.types[i].key } else if dir { 0u64 } else { s.idx.ext[id.raw.to_u64()].to_u64() }
     let bytes = if types { s.folder.types[i].bytes } else { s.tree.bytes_of(id, s.apparent) }
-    let total = s.tree.bytes_of(s.current, s.apparent)
-    let color = if dir { CORAL } else if types { PALETTE[s.idx.colors[k]] }
+    let color = if types { PALETTE[s.idx.colors[s.folder.types[i].key]] }
         else { PALETTE[category(s.tree, s.idx, s.folder.dominant, id)] }
-    let text = if types { ext_label(s, k) } else { name(s.tree, id) }
+    let text = if types { ext_label(s, s.folder.types[i].key) } else { name(s.tree, id) }
     let active = !types && id == s.selected
     let row = v.style(ui.Style {
-        bg: .Some(if active { rgb(0x393039) } else { ui.Color.clear() }),
-        hover_bg: .Some(rgb(HOVER)), radius: 6.0
+        bg: .Some(if active { rgb(SELECTED) } else { ui.Color.clear() }),
+        hover_bg: .Some(if active { rgb(SELECTED) } else { rgb(HOVER) })
     })
-    let key = v.id_at("item", i)
-    if !types && v.is_hovered(key) { hover = id }
-    let indent = if s.tab == 0 { std.f32.clamp(depth(s, i).to_f32() * 14.0, 0.0, if w > 310.0 { w - 310.0 } else { 0.0 }) } else { 0.0f32 }
+    if !types && v.is_hovered(v.id_at("item", i)) { hover = id }
+    let indent = if s.tab == 0 { std.f32.clamp(depth(s, i).to_f32() * 16.0, 0.0, w - 293.0) } else { 0.0f32 }
     let g = v.open_row_at("item", i, ui.Box {
-        h: .Fixed(44.0), align: .Center, pad: ui.Insets.xy(9.0, 0.0), gap: 7.0, style: row
+        h: .Fixed(ROW_H), align: .Center, pad: ui.Insets.xy(8.0, 0.0), gap: 5.0, style: row
     })
-    if types { v.on_click(.Filter(k)) } else { v.on_click(.Open(id)); v.on_right_click(.Select(id)) }
+    if types { v.on_click(.Filter(s.folder.types[i].key)) }
+    else { v.on_click(.Pick(id)); v.on_right_click(.Select(id)) }
+    v.describe_click_label("${text}  ${human(bytes)}")
     if s.tab == 0 {
-        if indent >= 7.0 { v.spacer("indent", .Fixed(indent - 7.0), .Hug) }
+        if indent > 5.0 { v.spacer("indent", .Fixed(indent - 5.0), .Hug) }
         let (a, b) = span(s.tree, id)
         if b > a { branch_button(mut v, s, i) }
         else { v.spacer("blank", .Fixed(18.0), .Hug) }
     }
-    if dir { folder_icon(mut v, CORAL) }
-    else {
-        v.row("bullet", ui.Box { w: .Fixed(18.0), justify: .Center, align: .Center }) { mut v =>
-            block(mut v, "dot", 10.0, 10.0, 3.0, color)
-        }
+    if dir { folder_icon(mut v, GOLD) }
+    else { file_icon(mut v, color) }
+    let room = w - 196.0 - (if s.tab == 0 { 23.0 + indent } else { 0.0 })
+    if types {
+        row_title(mut v, text, false, room - 70.0, INK)
+        right(mut v, "count", count_text(s.folder.types[i].count), 65.0, MUTED)
+    } else {
+        let issue = flags.has(bdu.FLAG_READ_ERR) || !(flags.exclude() is .None)
+        let title = if issue { "!  ${text}" } else if flags.kind() is .Symlink { "↗  ${text}" }
+            else if flags.has(bdu.FLAG_HARDLINK) { "=  ${text}" } else { text.clone() }
+        row_title(mut v, title, dir, room, if issue { CORAL } else { INK })
     }
-    let bar_w = w - 207.0 - (if s.tab == 0 { 25.0 + indent } else { 0.0 })
-    let title = fit(mut v, text, bar_w, 13.0, ui.FACE_MEDIUM)
-    v.col("name", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
-        label(mut v, title, 13.0, ui.FACE_MEDIUM, INK)
-        if types {
-            label(mut v, quantity(s.folder.types[i].count, "file", "files"), 11.0, ui.FACE_REGULAR, MUTED)
-        } else if flags.has(bdu.FLAG_READ_ERR) {
-            label(mut v, "Read error", 11.0, ui.FACE_MEDIUM, CORAL)
-        } else if !(flags.exclude() is .None) {
-            label(mut v, issue_label(flags), 11.0, ui.FACE_MEDIUM, MUTED)
-        } else if flags.kind() is .Symlink {
-            label(mut v, "Symbolic link", 11.0, ui.FACE_MEDIUM, MUTED)
-        } else if flags.has(bdu.FLAG_HARDLINK) {
-            label(mut v, "Hard link", 11.0, ui.FACE_MEDIUM, MUTED)
-        } else {
-            v.stack("share", ui.Box { w: .Fixed(bar_w), h: .Fixed(3.0) }) { mut v =>
-                block(mut v, "rail", bar_w, 3.0, 1.5, LINE)
-                let part = bdu.scale_ratio(bytes, total, 1000, true)
-                if part > 0 { block(mut v, "used", bar_w * part.to_f32() / 1000.0, 3.0, 1.5, color) }
-            }
-        }
-    }
-    right(mut v, "bytes", human(bytes), 80.0, INK)
-    right(mut v, "percent", if bytes > total { "—" } else { pct(bytes, total) }, 54.0, MUTED)
+    size_cell(mut v, bytes, total)
     v.end(move g)
 }
 
-fn list_panel(mut v: ui.View<Msg>, s: State, width: f32, h: f32, mut hover: bdu.NodeId) {
-    let panel = v.style(ui.Style { bg: .Some(rgb(PANEL)), radius: 12.0, border_w: 1.0, border: .Some(rgb(LINE)) })
-    let w = width - 26.0
-    let g = v.open_col("list", ui.Box { style: panel, w: .Fixed(width), h: .Fixed(h), pad: ui.Insets.all(12.0), gap: 8.0 })
+fn list_tools(mut v: ui.View<Msg>, s: State, width: f32, flat: bool) {
+    let w = if flat { 332.0f32 } else { width - 16.0 }
+    let opts = ui.Box { h: .Fixed(if flat || s.tab == 2 { 42.0 } else { 80.0 }), pad: ui.Insets.xy(8.0, 6.0), gap: 6.0, align: .Center }
+    let g = if flat { v.open_row("tools", opts) } else { v.open_col("tools", opts) }
     let tabs: [str; 3] = ["Contents", "Largest files", "File types"]
-    ui.kit.segments(mut v, "tabs", tabs, s.tab, w, .Dark, |i| Msg.Tab(i))
+    ui.kit.segments(mut v, "tabs", tabs, s.tab, w, .Light, |i| Msg.Tab(i))
     if s.tab != 2 {
         if s.ext != NONE || s.group != NONE {
             let type_name = if s.ext != NONE { ext_label(s, s.ext) } else { GROUPS[s.group] }
             let text = "${type_name} · ${count_text(s.results.len())}"
-            v.row("filter", ui.Box { align: .Center, h: .Fixed(34.0) }) { mut v =>
+            v.row("filter", ui.Box { align: .Center, h: .Fixed(32.0) }) { mut v =>
                 let title = fit(mut v, text, w - 108.0, 13.0, ui.FACE_MEDIUM)
                 label(mut v, title, 13.0, ui.FACE_MEDIUM, INK)
                 v.space()
@@ -88,29 +115,56 @@ fn list_panel(mut v: ui.View<Msg>, s: State, width: f32, h: f32, mut hover: bdu.
             v.field("query", if s.tab == 0 { "Filter this folder" } else { "Filter all files" }, s.input, ui.FieldSpec { style: st }, |move q| Msg.Search(move q))
         }
     }
-    v.row("columns", ui.Box { h: .Fixed(22.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
-        if s.tab != 2 { v.on_click(.Sort) }
-        label(mut v, if s.tab == 2 { "EXTENSION" } else if s.by_name { "NAME  ↑" } else { "NAME" }, 10.5, ui.FACE_SEMIBOLD, MUTED)
-        if s.query.len > 0 && w > 350.0 {
-            label(mut v, count_text(s.results.len()), 11.0, ui.FACE_MEDIUM, CORAL)
+    v.end(move g)
+}
+
+fn list_panel(mut v: ui.View<Msg>, s: State, width: f32, h: f32, mut hover: bdu.NodeId) {
+    let panel = v.style(ui.Style { clip_children: true })
+    let head = v.style(ui.Style { bg: .Some(rgb(PANEL)) })
+    let g = v.open_col("list", ui.Box { style: panel, w: .Fixed(width), h: .Fixed(h) })
+    let busy = scanning(s)
+    let types = !busy && s.tab == 2
+    let flat = s.below || width > 705.0
+    if busy {
+        v.row("sofar", ui.Box { h: .Fixed(42.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            label(mut v, "Scan in progress", 14.0, ui.FACE_SEMIBOLD, INK)
+        }
+    } else { list_tools(mut v, s, width, flat) }
+    let count = if busy { s.live.totals.rows.len() } else if types { s.folder.types.len() } else { s.results.len() }
+    let total = if busy { s.live.totals.bytes } else { s.tree.bytes_of(s.current, s.apparent) }
+    let height = h - (if busy || flat || types { 42.0 } else { 80.0 }) - 26.0 - (if types { 0.0 } else { ROW_H })
+    let offset = if busy { s.preview_offset } else { s.offset }
+    let range = visible(offset, count, height, ROW_H)
+    let row_w = if range.max == 0 { width } else { width - 12.0 }
+    let alpha = !busy && !types && s.by_name
+    v.row("columns", ui.Box { h: .Fixed(26.0), style: head, align: .Center, gap: 5.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        if !types && !busy { v.on_click(.Sort) }
+        label(mut v, if types { "Extension" } else if alpha { "Name  ↑" } else { "Name" }, 12.0, ui.FACE_SEMIBOLD, MUTED)
+        if !busy && s.query.len > 0 && width > 350.0 {
+            label(mut v, count_text(s.results.len()), 12.0, ui.FACE_MEDIUM, BLUE)
         }
         v.space()
-        label(mut v, if s.by_name { "SIZE" } else { "SIZE  ↓" }, 10.5, ui.FACE_SEMIBOLD, MUTED)
-        right(mut v, "share", "Share", 54.0, MUTED)
+        if types { right(mut v, "count", "Files", 65.0, MUTED) }
+        right(mut v, "size", if alpha { "Size" } else { "Size  ↓" }, 81.0, MUTED)
+        right(mut v, "share", "Share", 57.0, MUTED)
+        if range.max > 0 { v.spacer("scroll", .Fixed(7.0), .Hug) }
     }
-    let count = if s.tab == 2 { s.folder.types.len() } else { s.results.len() }
-    let height = h - (if s.tab == 2 { 94.0 } else { 136.0 })
-    let range = visible(s.offset, count, height, 44.0)
+    if !types { summary_row(mut v, s, row_w, total) }
     let window = v.open_row("window", ui.Box { h: .Fixed(height) })
     let rows = v.open_col("rows", ui.Box { h: .Fill })
     if count == 0 {
-        label(mut v, if s.query.len > 0 { "No matches" } else { "No entries" }, 13.0, ui.FACE_REGULAR, MUTED)
+        v.row("no-results", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            let message = if busy { "Reading folder…" } else if s.query.len > 0 { "No matches" } else { "No entries" }
+            label(mut v, message, 13.0, ui.FACE_REGULAR, MUTED)
+        }
     }
-    let row_w = if range.max == 0 { w } else { w - 12.0 }
-    for i in range.first..range.end { table_row(mut v, s, i, row_w, mut hover) }
+    for i in range.first..range.end {
+        if busy { preview_row(mut v, s, i, row_w) }
+        else { table_row(mut v, s, i, row_w, total, mut hover) }
+    }
     v.end(move rows)
     scrollbar(mut v, range)
     v.end(move window)
-    scrolling(mut v, range, s.offset, 44.0)
+    scrolling(mut v, range, offset, ROW_H)
     v.end(move g)
 }

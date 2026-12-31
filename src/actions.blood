@@ -2,7 +2,9 @@ namespace artery
 
 @derive(Eq)
 pub enum Msg {
-    Tick, Cancel, Scan, Reveal, Copy, Browse, Edit(str), Visit(str), Accept,
+    Tick, Cancel, Choose, Start(str), Scan, Pick(bdu.NodeId), AskDelete, ConfirmDelete(bdu.NodeId),
+    Labels, Legend, Shading, ColorMode(u64), Layout(u64), Split(f32),
+    Reveal, Copy, Browse, Edit(str), Visit(str), Accept,
     Issues, Details, Selection(u64, u64), Locate(bdu.NodeId), Expand(u64), Open(bdu.NodeId), Select(bdu.NodeId), Parent, Enclosing, Mode(u64),
     Tab(u64), Search(str), ApplySearch(u64), Sort, Filter(u64), Group(u64), Bucket(u64), Clear, Scroll(f64)
 }
@@ -30,11 +32,31 @@ pub struct State {
     depths: Vec<u32> = []
     offset: f64 = 0.0
     picker_offset: f64 = 0.0
+    preview_offset: f64 = 0.0
 
     path: str
     home: str
-    pending: bool = true
+    choosing: bool = false
+    volumes: Vec<str> = []
+    capacity: Capacity = Capacity {}
+    reload_volumes: bool = false
+    last_click: u64 = 0
+    labels: bool = true
+    shading: bool = true
+    legend: bool = true
+    by_depth: bool = false
+    below: bool = false
+    side_ratio: f32 = 0.335
+    below_ratio: f32 = 0.44
+    pending: bool = false
     busy: bool = false
+    removal: Removal = .Idle
+    deletion_notice: str = ""
+    return_path: str = ""
+    removed: u64 = 0
+    removing_total: u64 = 0
+    deleting_path: str = ""
+    live: Live = Live {}
     cancel: bool = false
     browse: bool = false
     inspecting: bool = false
@@ -44,13 +66,11 @@ pub struct State {
     picking: bool = false
     load_dir: bool = false
     draft: str = ""
+    listed: str = ""
     folders: Vec<str> = []
     copy: bool = false
     reveal: bool = false
     status: str = ""
-    files: u64 = 0
-    dirs: u64 = 0
-    bytes: u64 = 0
     elapsed: u64 = 0
 }
 
@@ -58,7 +78,7 @@ fn name(t: bdu.Tree, id: bdu.NodeId) -> str {
     if id == bdu.ROOT_ID {
         return std.path.file_name_in(std.path.host_flavor(), t.root_path) ?? t.root_path.clone()
     }
-    bdu.human_sanitize_str(t.name_of(id))
+    std.text.escape_term_hazards(t.name_of(id))
 }
 
 fn matches(s: State, id: bdu.NodeId) -> bool {
@@ -165,10 +185,19 @@ fn navigate(mut s: State, id: bdu.NodeId) {
     refresh(mut s)
 }
 
+/// Re-sorting closes open branches. Never leave Delete pointing at an
+/// entry that just disappeared into a collapsed branch.
+fn clear_hidden_selection(mut s: State) {
+    if s.tab == 0 && s.selected != s.current && s.tree.nodes[s.selected.raw.to_u64()].parent != s.current {
+        s.selected = s.current
+    }
+}
+
 /// Ranges refer to a particular size ranking. A path, extension or query
 /// still identifies the same thing when switching between size metrics.
 fn set_metric(mut s: State, apparent: bool) {
     if s.apparent == apparent { return }
+    clear_hidden_selection(mut s)
     s.apparent = apparent
     s.folder = folder(s.tree, s.idx, s.current, apparent)
     s.atlas = atlas(s.tree, s.idx, s.folder, s.current, apparent)
@@ -185,28 +214,89 @@ fn locate(mut s: State, id: bdu.NodeId) {
     }
 }
 
+fn queue_scan(mut s: State, path: str) {
+    if path.len == 0 { s.status = "Choose a drive or enter a folder path."; return }
+    s.path = path.clone()
+    s.choosing = false
+    s.picking = false
+    s.pending = true
+    s.preview_offset = 0.0
+    s.load_dir = false
+    s.browse = false
+    s.reveal = false
+    s.copy = false
+    s.generation += 1
+    s.last_click = 0
+}
+
 fn update(mut s: State, move msg: Msg, mut cmd: ui.Cmds<Msg>) {
-    if s.busy {
+    if s.removal is .Confirm(target) {
+        match msg {
+            .Cancel => { s.removal = .Idle; s.status = "" }
+            .Selection(a, b) => s.location.select(a, b)
+            .ConfirmDelete(id) => {
+                if id == target && id == s.selected && !s.busy && !s.pending
+                    && removable(s.tree, id) && delete_path(s.tree, id) == s.location.value && s.location.value.len > 0 {
+                    s.removal = .Queued(id)
+                }
+            }
+            _ => {}
+        }
+        return
+    }
+    if !(s.removal is .Idle) { return }
+    if scanning(s) && !(msg is .Labels | .Shading | .Legend | .ColorMode(_) | .Layout(_) | .Split(_)) {
         if msg is .Cancel { s.cancel = true }
+        if msg is .Scroll(p) { s.preview_offset = p }
         return
     }
     if msg is .Tick { return }
-    if !(msg is .Scroll(_)) { s.status = "" }
+    if !(msg is .Scroll(_) | .ApplySearch(_)) { s.status = "" }
+    if !(msg is .Pick(_)) { s.last_click = 0 }
     match move msg {
-        .Tick => {}
+        .Tick | .ConfirmDelete(_) => {}
+        .Choose => {
+            s.choosing = true
+            s.draft = s.tree.root_path.clone()
+            s.reload_volumes = true
+            s.picker_offset = 0.0
+        }
+        .Start(path) => queue_scan(mut s, path)
+        .AskDelete => request_delete(mut s)
+        .Labels => s.labels = !s.labels
+        .Shading => s.shading = !s.shading
+        .Legend => s.legend = !s.legend
+        .ColorMode(i) => s.by_depth = i == 1
+        .Layout(i) => s.below = i == 1
+        .Split(ratio) => if s.below { s.below_ratio = ratio } else { s.side_ratio = ratio }
+        .Pick(id) => {
+            let now = std.perf.now_ns()
+            if s.last_click != 0 && s.selected == id && now - s.last_click <= 450_000_000 {
+                s.last_click = 0
+                if s.tree.is_dir(id) { navigate(mut s, id) }
+                else {
+                    s.location = ui.TextField { value: bdu.human_sanitize_str(s.tree.path_of(id)), read_only: true }
+                    s.details = true
+                }
+            } else {
+                s.selected = id
+                s.last_click = now
+            }
+        }
         .Cancel => {
             if s.details { s.details = false }
             else if s.inspecting { s.inspecting = false }
-            else if s.picking { s.picking = false }
+            else if s.picking { s.picking = false; s.picker_offset = 0.0 }
+            else if s.choosing { s.choosing = false }
             else if s.input.len > 0 || s.query.len > 0 || s.group != NONE || s.ext != NONE {
                 reset_filter(mut s)
                 refresh(mut s)
             } else { s.selected = s.current }
         }
-        .Scan => { s.path = s.tree.root_path.clone(); s.pending = true }
+        .Scan => { let root = s.tree.root_path.clone(); queue_scan(mut s, root) }
         .Edit(path) => s.draft = move path
         .Visit(path) => { s.draft = move path; s.load_dir = true }
-        .Accept => if s.draft.len > 0 { s.path = s.draft.clone(); s.picking = false; s.pending = true }
+        .Accept => { let path = s.draft.clone(); queue_scan(mut s, path) }
         .Reveal => s.reveal = true
         .Copy => s.copy = true
         .Browse => s.browse = true
@@ -223,8 +313,9 @@ fn update(mut s: State, move msg: Msg, mut cmd: ui.Cmds<Msg>) {
         .Issues => list_issues(mut s)
         .Locate(id) => { s.inspecting = false; locate(mut s, id) }
         .Mode(i) => set_metric(mut s, i == 1)
-        .Tab(i) => { s.tab = i; reset_filter(mut s); refresh(mut s) }
+        .Tab(i) => { s.selected = s.current; s.tab = i; reset_filter(mut s); refresh(mut s) }
         .Search(q) => {
+            s.selected = s.current
             s.input = move q
             s.generation += 1
             let count = if s.tab == 0 { s.folder.rows.len() } else { s.folder.files.len() }
@@ -232,26 +323,28 @@ fn update(mut s: State, move msg: Msg, mut cmd: ui.Cmds<Msg>) {
             else { apply_search(mut s) }
         }
         .ApplySearch(generation) => if generation == s.generation { apply_search(mut s) }
-        .Sort => { s.by_name = !s.by_name; refresh(mut s) }
-        .Filter(k) => { reset_filter(mut s); s.tab = 1; s.ext = k; refresh(mut s) }
+        .Sort => { clear_hidden_selection(mut s); s.by_name = !s.by_name; refresh(mut s) }
+        .Filter(k) => { s.selected = s.current; reset_filter(mut s); s.tab = 1; s.ext = k; refresh(mut s) }
         .Bucket(i) => {
             let tile = s.atlas.tiles[i]
             if s.current != tile.id { navigate(mut s, tile.id) }
             reset_filter(mut s)
             s.tab = 0
+            s.selected = s.current
             s.group = tile.group
             s.skip = tile.skip
             if tile.range { s.take = tile.rest }
             refresh(mut s)
         }
         .Group(g) => {
+            s.selected = s.current
             let clear = s.group == g
             reset_filter(mut s)
             if clear { s.tab = 0 } else { s.tab = 1; s.group = g }
             refresh(mut s)
         }
-        .Clear => { reset_filter(mut s); s.tab = 0; refresh(mut s) }
-        .Scroll(p) => if s.picking || s.inspecting { s.picker_offset = p } else { s.offset = p }
+        .Clear => { s.selected = s.current; reset_filter(mut s); s.tab = 0; refresh(mut s) }
+        .Scroll(p) => if s.picking || s.inspecting || s.choosing || s.tree.root_path.len == 0 { s.picker_offset = p } else { s.offset = p }
     }
 }
 
@@ -263,12 +356,12 @@ fn choose(mut s: State) needs { ui.desktop.Host } {
     }
     try {
         if ui.desktop.open_files(opts)? is .Some(paths) {
-            if paths.len() > 0 { s.path = paths[0].clone(); s.pending = true }
+            if paths.len() > 0 { queue_scan(mut s, paths[0]) }
         }
     } catch {
         ui.desktop.Error.Unsupported => {
             s.picking = true
-            s.draft = if s.tree.root_path.len > 0 { s.tree.path_of(s.current) } else { s.home.clone() }
+            s.draft = if s.draft.len > 0 && (s.choosing || s.tree.root_path.len == 0) { s.draft.clone() } else if s.tree.root_path.len > 0 { s.tree.path_of(s.current) } else { s.home.clone() }
             s.load_dir = true
         }
         ui.desktop.Error.InvalidUrl { .. } | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.Failed { .. } => s.status = "Could not open folder picker"
@@ -278,6 +371,7 @@ fn choose(mut s: State) needs { ui.desktop.Host } {
 fn list_folders(mut s: State) needs { std.sys.Fs } {
     s.load_dir = false
     s.folders.clear()
+    s.listed = s.draft.clone()
     s.picker_offset = 0.0
     try {
         let entries = std.sys.Fs.list(s.draft)?

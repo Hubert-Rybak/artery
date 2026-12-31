@@ -1,0 +1,87 @@
+namespace artery
+
+priv fn tool(mut v: ui.View<Msg>, title: str, icon: Glyph, enabled: bool, active: bool, width: f32, move msg: Msg) {
+    let color = if !enabled { 0x94a2b3u32 } else if icon == Glyph.Trash { CORAL } else { BLUE }
+    let st = v.style(ui.Style {
+        radius: 4.0, bg: .Some(if active { rgb(SELECTED) } else { ui.Color.clear() }),
+        hover_bg: if enabled { .Some(rgb(HOVER)) } else { .None },
+        pressed_bg: if enabled { .Some(rgb(SELECTED)) } else { .None }
+    })
+    v.col(title, ui.Box { w: .Fixed(width), h: .Fixed(54.0), align: .Center, justify: .Center, gap: 4.0, style: st }) { mut v =>
+        if enabled {
+            v.on_click(move msg)
+            v.describe_click_label(title)
+        }
+        glyph(mut v, "glyph", icon, color)
+        label(mut v, title, 12.0, ui.FACE_MEDIUM, if enabled && icon != Glyph.Trash { INK } else { color })
+    }
+}
+
+fn toggle(mut v: ui.View<Msg>, title: str, checked: bool, width: f32, move msg: Msg) {
+    v.col(title, ui.Box { w: .Fixed(width), h: .Fixed(28.0) }) { mut v =>
+        ui.kit.checkbox(mut v, "check", title, if checked { .Checked } else { .Unchecked }, move msg, .Light)
+    }
+}
+
+fn ribbon(mut v: ui.View<Msg>, s: State, w: f32) {
+    let compact = w < 1080.0
+    let small = w < 974.0
+    let group = if compact { 137.0f32 } else { 160.0f32 }
+    let margin = if compact { 9.0f32 } else { 16.0f32 }
+    let st = v.style(ui.Style { bg: .Some(rgb(PANEL)) })
+    let free = !scanning(s)
+    let zoom = free && s.selected != s.current && s.tree.is_dir(s.selected)
+    let can_delete = free && s.tab == 0 && removable(s.tree, s.selected)
+    v.row("ribbon", ui.Box { h: .Fixed(68.0), align: .Center, style: st, gap: margin, pad: ui.Insets.xy(margin, 0.0) }) { mut v =>
+        v.row("selection", ui.Box { w: .Hug, align: .Center, gap: 1.0 }) { mut v =>
+            tool(mut v, "Zoom in", .Zoom, zoom, false, 62.0, .Open(s.selected))
+            tool(mut v, "Details", .Details, free, false, 56.0, .Details)
+            tool(mut v, "Reveal", .Reveal, free, false, 56.0, .Reveal)
+            tool(mut v, "Copy path", .Copy, free, false, 76.0, .Copy)
+            tool(mut v, "Delete", .Trash, can_delete, false, 55.0, .AskDelete)
+        }
+        block(mut v, "split", 1.0, 48.0, 0.0, LINE)
+        v.col("units", ui.Box { w: .Fixed(group), h: .Hug, gap: 4.0 }) { mut v =>
+            label(mut v, "Size", 12.0, ui.FACE_SEMIBOLD, MUTED)
+            if free {
+                let modes: [str; 2] = ["On disk", "Logical"]
+                ui.kit.segments(mut v, "measure", modes, if s.apparent { 1 } else { 0 }, group, .Light, |i| Msg.Mode(i))
+            } else {
+                v.row("measuring", ui.Box { h: .Fixed(30.0), align: .Center }) { mut v =>
+                    label(mut v, if s.apparent { "Logical size" } else { "Space on disk" }, 14.0, ui.FACE_SEMIBOLD, INK)
+                }
+            }
+        }
+        v.col("palette", ui.Box { w: .Fixed(group), h: .Hug, gap: 4.0 }) { mut v =>
+            label(mut v, "Color by", 12.0, ui.FACE_SEMIBOLD, MUTED)
+            if free {
+                let colors: [str; 2] = ["File type", "Depth"]
+                ui.kit.segments(mut v, "color", colors, if s.by_depth { 1 } else { 0 }, group, .Light, |i| Msg.ColorMode(i))
+            } else {
+                v.row("preview", ui.Box { h: .Fixed(30.0), align: .Center }) { mut v =>
+                    label(mut v, "Folder or file", 14.0, ui.FACE_SEMIBOLD, INK)
+                }
+            }
+        }
+        block(mut v, "split2", 1.0, 48.0, 0.0, LINE)
+        v.col("chart", ui.Box { h: .Hug, w: .Fixed(173.0), gap: 0.0 }) { mut v =>
+            v.row("opts", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+                toggle(mut v, "Labels", s.labels, 84.0, .Labels)
+                toggle(mut v, "Legend", s.legend, 89.0, .Legend)
+            }
+            if small {
+                v.row("compact", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+                    toggle(mut v, "Shading", s.shading, 84.0, .Shading)
+                    toggle(mut v, "Below", s.below, 89.0, .Layout(if s.below { 0 } else { 1 }))
+                }
+            } else { toggle(mut v, "3D shading", s.shading, 140.0, .Shading) }
+        }
+        if !small {
+            block(mut v, "split3", 1.0, 48.0, 0.0, LINE)
+            v.row("position", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
+                tool(mut v, "Right", .Right, true, !s.below, 52.0, .Layout(0))
+                tool(mut v, "Below", .Below, true, s.below, 52.0, .Layout(1))
+            }
+        }
+    }
+}

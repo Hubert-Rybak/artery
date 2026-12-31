@@ -78,8 +78,48 @@ fn details_view(mut v: ui.View<Msg>, s: State, w: f32) {
     v.row("actions", ui.Box { h: .Fixed(44.0), gap: 10.0, align: .Center }) { mut v =>
         if s.status.len > 0 { label(mut v, s.status, 13.0, ui.FACE_MEDIUM, CORAL) }
         v.space()
+        if removable(s.tree, id) { ui.kit.button(mut v, "delete", "Delete folder…", ui.kit.ButtonStyle { kind: .Danger }, .Light, .AskDelete) }
         if id != bdu.ROOT_ID { small(mut v, "enclosing", "Show in folder", .Enclosing) }
         small(mut v, "reveal", "Reveal", .Reveal)
         chip(mut v, "copy", "Copy path", .Copy, true)
+    }
+}
+
+fn confirmation(mut v: ui.View<Msg>, s: State, id: bdu.NodeId) {
+    ui.kit.dialog(mut v, "remove", true, "Permanently delete this folder?", .Light, .Cancel) { mut v =>
+        v.row("target", ui.Box { h: .Fixed(28.0), gap: 9.0, align: .Center }) { mut v =>
+            glyph(mut v, "trash", .Trash, CORAL)
+            let title = fit(mut v, name(s.tree, id), 336.0, 15.0, ui.FACE_SEMIBOLD)
+            label(mut v, title, 15.0, ui.FACE_SEMIBOLD, INK)
+        }
+        let st = input_style(mut v)
+        v.text_field("path", "Folder path", s.location, ui.FieldSpec { style: st }, |move e| Msg.Selection(e.selection.anchor, e.selection.caret))
+        let items = quantity(s.tree.items_of(id), "item", "items")
+        let bytes = human(s.tree.bytes_of(id, s.apparent))
+        label(mut v, "${items} inside   ·   ${bytes}", 13.0, ui.FACE_MEDIUM, MUTED)
+        v.col("warning", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
+            label(mut v, "All files and subfolders will be removed.", 13.0, ui.FACE_REGULAR, INK)
+            label(mut v, "This skips the trash and cannot be undone.", 13.0, ui.FACE_SEMIBOLD, CORAL)
+        }
+        v.row("buttons", ui.Box { gap: 8.0, align: .Center, h: .Fixed(34.0) }) { mut v =>
+            v.space()
+            chip(mut v, "cancel", "Cancel", .Cancel, false)
+            ui.kit.button(mut v, "confirm", "Delete permanently", ui.kit.ButtonStyle { kind: .Danger }, .Light, .ConfirmDelete(id))
+        }
+    }
+}
+
+fn removal_view(mut v: ui.View<Msg>, s: State) {
+    let w = v.width()
+    v.col("deleting", ui.Box { h: .Fill, gap: 16.0, align: .Center, justify: .Center }) { mut v =>
+        ui.kit.spinner(mut v, "spinner", 24.0, rgb(CORAL))
+        let phase = if s.removed == 0 { "Checking folder contents…" } else { "Deleting folder…" }
+        label(mut v, phase, 20.0, ui.FACE_SEMIBOLD, INK)
+        let path = fit(mut v, s.deleting_path, w - 80.0, 14.0, ui.FACE_MEDIUM, true)
+        label(mut v, path, 14.0, ui.FACE_MEDIUM, MUTED)
+        if s.removed > 0 && s.removing_total > 0 {
+            ui.kit.progress_bar(mut v, "progress", s.removed.to_f32() / s.removing_total.to_f32(), 360.0, .Light)
+            label(mut v, "${count_text(s.removed)} of ${count_text(s.removing_total)} removed", 13.0, ui.FACE_MEDIUM, MUTED)
+        }
     }
 }

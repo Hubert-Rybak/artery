@@ -1,6 +1,6 @@
 Package {
     name: "artery"
-    version: "1.0.0"
+    version: "1.1.0"
     src: "src"
     entry: "artery.main"
     windows: Windows {
@@ -8,8 +8,9 @@ Package {
         product: "Artery"
         description: "Artery disk usage analyzer"
     }
-    // Wire the standard library's filesystem services at the entry point.
+    // Native drive enumeration and capacity alongside the standard filesystem services.
     ffi: Ffi {
+        symbols: ["GetLogicalDrives", "GetDiskFreeSpaceExW", "statvfs"]
         windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     deps: [

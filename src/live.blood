@@ -1,0 +1,39 @@
+/// The worker publishes bounded root summaries. Keep them separate from
+/// the last complete snapshot so Stop never leaves a half-indexed tree.
+namespace artery
+
+struct Live {
+    totals: bdu.Preview = bdu.Preview {}
+    map: Atlas = Atlas {}
+    active: str = ""
+    ms: u64 = 0
+    indexing: bool = false
+}
+
+fn scanning(s: State) -> bool { s.pending || s.busy }
+
+fn live_atlas(p: bdu.Preview) -> Atlas {
+    let a = Atlas {}
+    let used = 0u64
+    for i in 0..p.rows.len() {
+        let row = p.rows[i]
+        if i >= 48 || row.bytes == 0 { break }
+        let group = if row.dir { 0u64 } else { 3u64 }
+        a.tiles.push(Tile { id: bdu.ROOT_ID, weight: row.bytes.to_f64(), group, skip: i })
+        used = used.saturating_add(row.bytes)
+    }
+    if p.bytes > used {
+        a.tiles.push(Tile { id: bdu.ROOT_ID, weight: (p.bytes - used).to_f64(), rest: 1, group: 7 })
+    }
+    a.end = a.tiles.len()
+    a
+}
+
+fn sample_progress(prog: bdu.SlowProgress, start: u64) -> Live {
+    let p = prog.preview()
+    let map = live_atlas(p)
+    let path = std.bytes.Bytes.new()
+    let _ = prog.oldest_active(mut path)
+    let active = bdu.human_sanitize_str(path.into_str_lossy())
+    Live { totals: p, map, active, ms: (std.perf.now_ns() - start) / 1_000_000, indexing: prog.is_finished() }
+}

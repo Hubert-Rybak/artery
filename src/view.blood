@@ -42,159 +42,159 @@ fn breadcrumbs(mut v: ui.View<Msg>, s: State, w: f32) {
     }
 }
 
+
 fn header(mut v: ui.View<Msg>, s: State, w: f32) {
-    v.row("header", ui.Box { h: .Fixed(48.0), align: .Center, gap: 10.0 }) { mut v =>
+    v.row("header", ui.Box { h: .Fixed(52.0), align: .Center, gap: 12.0, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
         brand(mut v)
-        v.spacer("before", .Fixed(4.0), .Hug)
         block(mut v, "divider", 1.0, 26.0, 0.0, LINE)
-        if s.current != bdu.ROOT_ID {
-            small(mut v, "parent", "↑  Up", .Parent)
-            small(mut v, "root", "Root", .Open(bdu.ROOT_ID))
-        }
-        let remaining = w - (if s.current == bdu.ROOT_ID { 395.0 } else { 530.0 })
-        breadcrumbs(mut v, s, remaining)
-        v.space()
-        if s.tree.root_path.len > 0 { chip(mut v, "rescan", "Rescan", .Scan, false) }
-        chip(mut v, "browse", "Open folder", .Browse, true)
-    }
-}
-
-fn stats(mut v: ui.View<Msg>, s: State, w: f32) {
-    v.row("stats", ui.Box { h: .Fixed(64.0), align: .Center, gap: 16.0 }) { mut v =>
-        label(mut v, human(s.tree.bytes_of(s.current, s.apparent)), 30.0, ui.FACE_SEMIBOLD, INK)
-        block(mut v, "sep", 1.0, 24.0, 0.0, LINE)
-        label(mut v, quantity(s.folder.files.len(), "file", "files"), 14.0, ui.FACE_MEDIUM, MUTED)
-        label(mut v, quantity(s.folder.folders, "folder", "folders"), 14.0, ui.FACE_MEDIUM, MUTED)
-        if s.folder.links > 0 && w > 890.0 {
-            label(mut v, quantity(s.folder.links, "link", "links"), 14.0, ui.FACE_MEDIUM, MUTED)
-        }
-        v.space()
-        if w > 950.0 && (w > 1100.0 || s.folder.links == 0) && s.tree.root_path.len != 0 {
-            block(mut v, "done", 7.0, 7.0, 3.5, 0x56cfac)
-            label(mut v, "Scanned in ${count_text(s.elapsed)} ms", 12.0, ui.FACE_REGULAR, MUTED)
-        }
-        let modes: [str; 2] = ["On disk", "Logical"]
-        ui.kit.segments(mut v, "metric", modes, if s.apparent { 1 } else { 0 }, 170.0, .Dark, |i| Msg.Mode(i))
-    }
-}
-
-fn footer(mut v: ui.View<Msg>, s: State, w: f32, hover: bdu.NodeId) {
-    let id = if hover == s.current { s.selected } else { hover }
-    let path = s.tree.path_of(id)
-    let enclosing = s.selected != s.current && s.tree.nodes[s.selected.raw.to_u64()].parent != s.current
-    let issues = s.tree.error_count + s.tree.excluded_count > 0
-    let room = w - 365.0 - (if issues { 195.0 } else { 0.0 }) - (if enclosing { 118.0 } else { 0.0 })
-    v.row("footer", ui.Box { h: .Fixed(36.0), align: .Center, gap: 10.0 }) { mut v =>
-        if s.status.len > 0 {
-            let t = fit(mut v, s.status, room + 90.0, 13.0, ui.FACE_MEDIUM)
-            label(mut v, t, 13.0, ui.FACE_MEDIUM, CORAL)
-        } else {
-            if s.tree.is_dir(id) { folder_icon(mut v, MUTED) }
-            else { block(mut v, "dot", 9.0, 9.0, 3.0, PALETTE[category(s.tree, s.idx, s.folder.dominant, id)]) }
-            let t = fit(mut v, bdu.human_sanitize_str(path), room, 12.0, ui.FACE_MEDIUM, true)
-            label(mut v, t, 12.0, ui.FACE_MEDIUM, MUTED)
-            if id != s.current { label(mut v, human(s.tree.bytes_of(id, s.apparent)), 12.0, ui.FACE_SEMIBOLD, INK) }
-        }
-        v.space()
-        if issues {
-            let errors = quantity(s.tree.error_count, "error", "errors")
-            small(mut v, "issues", "${errors} · ${s.tree.excluded_count} excluded", .Issues)
-        }
-        if enclosing {
-            small(mut v, "enclosing", "Show in folder", .Enclosing)
-        }
-        if s.tree.root_path.len > 0 {
-            small(mut v, "details", "Details", .Details)
-            small(mut v, "reveal", "Reveal", .Reveal)
-            small(mut v, "copy", "Copy path", .Copy)
-        }
-    }
-}
-
-fn picker(mut v: ui.View<Msg>, s: State, width: f32) {
-    let flavor = std.path.host_flavor()
-    let height = v.height() - (if s.status.len > 0 { 285.0 } else { 255.0 })
-    v.col("picker", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets.xy(42.0, 20.0) }) { mut v =>
-        v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-            brand(mut v)
+        if scanning(s) {
+            ui.kit.spinner(mut v, "pulse", 17.0, rgb(BLUE))
+            let phase = if s.cancel { "Stopping…" } else if s.live.indexing { "Indexing" } else { "Scanning" }
+            label(mut v, phase, 14.0, ui.FACE_SEMIBOLD, BLUE)
+            let path = fit(mut v, bdu.human_sanitize_str(s.path), w - 404.0, 14.0, ui.FACE_MEDIUM, true)
+            label(mut v, path, 14.0, ui.FACE_MEDIUM, INK)
             v.space()
-            chip(mut v, "close", "Cancel", .Cancel, false)
-            chip(mut v, "accept", "Scan folder", .Accept, true)
-        }
-        label(mut v, "Choose a folder", 22.0, ui.FACE_SEMIBOLD, INK)
-        v.row("path", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            small(mut v, "home", "Home", .Visit(s.home.clone()))
-            let up = std.path.parent_in(flavor, s.draft) ?? s.draft.clone()
-            small(mut v, "up", "↑  Up", .Visit(up))
-            let st = input_style(mut v)
-            v.field("folder", "Folder path", s.draft, ui.FieldSpec { style: st }, |move p| Msg.Edit(move p))
-            small(mut v, "go", "Go", .Visit(s.draft.clone()))
-        }
-        if s.status.len > 0 { label(mut v, s.status, 13.0, ui.FACE_MEDIUM, CORAL) }
-        let panel = v.style(ui.Style { bg: .Some(rgb(PANEL)), radius: 10.0 })
-        let row = v.style(ui.Style { hover_bg: .Some(rgb(HOVER)), radius: 6.0 })
-        let range = visible(s.picker_offset, s.folders.len(), height, 38.0)
-        let window = v.open_row("window", ui.Box { h: .Fill, style: panel, pad: ui.Insets.all(12.0) })
-        v.col("dirs", ui.Box { h: .Fill }) { mut v =>
-            if s.folders.len() == 0 { label(mut v, "No subfolders", 13.0, ui.FACE_MEDIUM, MUTED) }
-            for i in range.first..range.end {
-                let folder = s.folders[i]
-                v.row_ix(i, ui.Box { h: .Fixed(38.0), style: row, gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                    v.on_click(.Visit(std.path.join_in(flavor, s.draft, folder)))
-                    folder_icon(mut v, CORAL)
-                    let text = fit(mut v, folder, width - 190.0, 14.0, ui.FACE_MEDIUM)
-                    label(mut v, text, 14.0, ui.FACE_MEDIUM, INK)
-                }
+            if !s.cancel { chip(mut v, "stop", "Stop scan", .Cancel, false) }
+        } else {
+            if s.current != bdu.ROOT_ID {
+                small(mut v, "root", "Root", .Open(bdu.ROOT_ID))
+                small(mut v, "parent", "↑  Up", .Parent)
             }
+            breadcrumbs(mut v, s, w - (if s.current == bdu.ROOT_ID { 380.0 } else { 517.0 }))
+            v.space()
+            chip(mut v, "refresh", "Rescan", .Scan, false)
+            chip(mut v, "new", "New scan", .Choose, true)
         }
-        scrollbar(mut v, range)
-        v.end(move window)
-        scrolling(mut v, range, s.picker_offset, 38.0)
-        v.key(.Enter, ui.Mods {}, .Accept)
     }
 }
 
-fn loading(mut v: ui.View<Msg>, s: State, w: f32) {
-    v.col("loading", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: 18.0 }) { mut v =>
-        ui.kit.spinner(mut v, "spinner", 32.0, rgb(CORAL))
-        let phase = if s.status == "Indexing" { "Indexing" } else { "Scanning" }
-        let path = fit(mut v, "${phase} ${s.path}", w - 40.0, 20.0, ui.FACE_SEMIBOLD)
-        label(mut v, path, 20.0, ui.FACE_SEMIBOLD, INK)
-        label(mut v, "${count_text(s.files)} files    ·    ${count_text(s.dirs)} folders    ·    ${human(s.bytes)}", 14.0, ui.FACE_MEDIUM, MUTED)
-        chip(mut v, "stop", "Stop scan", .Cancel, false)
+fn location_bar(mut v: ui.View<Msg>, s: State, w: f32, hover: bdu.NodeId) {
+    v.row("location", ui.Box { h: .Fixed(30.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        if scanning(s) {
+            let path = if s.live.indexing { "Preparing the full tree…" }
+                else if s.live.active.len > 0 { s.live.active.clone() } else { bdu.human_sanitize_str(s.path) }
+            let t = fit(mut v, path, w - 54.0, 12.0, ui.FACE_MEDIUM, true)
+            folder_icon(mut v, GOLD)
+            label(mut v, t, 12.0, ui.FACE_MEDIUM, MUTED)
+        } else if s.status.len > 0 {
+            let t = fit(mut v, s.status, w - 32.0, 13.0, ui.FACE_MEDIUM)
+            let ok = s.status == "Folder deleted permanently." || s.status == "Path copied"
+            label(mut v, t, 13.0, ui.FACE_MEDIUM, if ok { SUCCESS } else { CORAL })
+        } else {
+            let id = if hover == s.current { s.selected } else { hover }
+            let enclosing = s.selected != s.current && s.tree.nodes[s.selected.raw.to_u64()].parent != s.current
+            let path = bdu.human_sanitize_str(s.tree.path_of(id))
+            if s.tree.is_dir(id) { folder_icon(mut v, GOLD) }
+            else { file_icon(mut v, PALETTE[category(s.tree, s.idx, s.folder.dominant, id)]) }
+            let t = fit(mut v, path, w - (if enclosing { 286.0 } else { 146.0 }), 12.0, ui.FACE_MEDIUM, true)
+            label(mut v, t, 12.0, ui.FACE_MEDIUM, MUTED)
+            label(mut v, human(s.tree.bytes_of(id, s.apparent)), 12.0, ui.FACE_SEMIBOLD, INK)
+            v.space()
+            if enclosing { small(mut v, "enclosing", "Show in folder", .Enclosing) }
+        }
+    }
+}
+
+fn footer(mut v: ui.View<Msg>, s: State, w: f32) {
+    let busy = scanning(s)
+    let files = if busy { s.live.totals.files } else { s.folder.files.len() }
+    let dirs = if busy { s.live.totals.dirs } else { s.folder.folders }
+    let err = if busy { s.live.totals.errors } else { s.tree.error_count }
+    let excluded = if busy { s.live.totals.excluded } else { s.tree.excluded_count }
+    let st = v.style(ui.Style { bg: .Some(rgb(PANEL)) })
+    v.row("status", ui.Box { style: st, h: .Fixed(32.0), align: .Center, gap: 12.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        if !busy && s.capacity.total > 0 {
+            let free = human(s.capacity.available)
+            let text = if w > 970.0 { "${free} free of ${human(s.capacity.total)}" } else { "${free} free" }
+            label(mut v, text, 12.0, ui.FACE_MEDIUM, INK)
+            block(mut v, "volume", 1.0, 17.0, 0.0, LINE)
+        }
+        label(mut v, quantity(files, "file", "files"), 12.0, ui.FACE_MEDIUM, INK)
+        block(mut v, "files", 1.0, 17.0, 0.0, LINE)
+        label(mut v, quantity(dirs, "folder", "folders"), 12.0, ui.FACE_MEDIUM, INK)
+        block(mut v, "dirs", 1.0, 17.0, 0.0, LINE)
+        let errors = quantity(err, "error", "errors")
+        let info = "${errors}  ·  ${count_text(excluded)} excluded"
+        if !busy && err + excluded > 0 { small(mut v, "issues", info, .Issues) }
+        else { label(mut v, info, 12.0, ui.FACE_REGULAR, MUTED) }
+        v.space()
+        let ms = if busy { s.live.ms } else { s.elapsed }
+        let timing = if ms >= 1000 { "${count_text(ms / 1000)}.${ms % 1000 / 100} s" }
+            else if ms == 0 { "< 1 ms" } else { "${ms} ms" }
+        label(mut v, if busy { timing } else { "Scanned in ${timing}" }, 12.0, ui.FACE_MEDIUM, if busy { BLUE } else { MUTED })
+    }
+}
+
+const TOP: f32 = 122.0
+const DIVIDER: f32 = 6.0
+
+fn splitter(mut v: ui.View<Msg>, below: bool, w: f32, h: f32) {
+    let st = v.style(ui.Style { bg: .Some(rgb(LINE)), hover_bg: .Some(rgb(SELECTED)), pressed_bg: .Some(rgb(BLUE)) })
+    v.col("divider", ui.Box {
+        w: .Fixed(if below { w } else { DIVIDER }), h: .Fixed(if below { DIVIDER } else { h }),
+        align: .Center, justify: .Center, style: st
+    }) { mut v =>
+        if below { block(mut v, "grip", 36.0, 2.0, 1.0, 0x8596a7) }
+        else { block(mut v, "grip", 2.0, 36.0, 1.0, 0x8596a7) }
+    }
+    v.on_drag(|e| {
+        let rat = if below { (e.y - TOP) / h } else { e.x / w }
+        .Some(Msg.Split(ui.clamp01(rat)))
+    })
+}
+
+fn workspace(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
+    header(mut v, s, w)
+    block(mut v, "header-line", w, 1.0, 0.0, LINE)
+    ribbon(mut v, s, w)
+    block(mut v, "ribbon-line", w, 1.0, 0.0, LINE)
+    let height = h - TOP - 64.0
+    let hover = s.current
+    let area = ui.Box { w: .Fixed(w), h: .Fixed(height) }
+    let main = if s.below { v.open_col("main", area) } else { v.open_row("main", area) }
+    let left = if s.below { w } else { std.f32.clamp(w * s.side_ratio, 338.0, w - 380.0) }
+    let top = if s.below { std.f32.clamp(height * s.below_ratio, 176.0, height - 157.0) } else { height }
+    list_panel(mut v, s, left, top, mut hover)
+    splitter(mut v, s.below, w, height)
+    let map_w = if s.below { w } else { w - left - DIVIDER }
+    let map_h = if s.below { height - top - DIVIDER } else { height }
+    map_panel(mut v, s, map_w, map_h, mut hover)
+    v.end(move main)
+    block(mut v, "location-line", w, 1.0, 0.0, LINE)
+    location_bar(mut v, s, w, hover)
+    block(mut v, "status-line", w, 1.0, 0.0, LINE)
+    footer(mut v, s, w)
+    if scanning(s) || !(s.removal is .Idle) { return }
+    v.key(.F { n: 5 }, ui.Mods {}, .Scan)
+    v.key(.Char { ch: 'o' }, ui.Mods { ctrl: true }, .Choose)
+    v.key(.Char { ch: 'o' }, ui.Mods { cmd: true }, .Choose)
+    v.key(.Char { ch: 'i' }, ui.Mods { ctrl: true }, .Details)
+    v.key(.Char { ch: 'i' }, ui.Mods { cmd: true }, .Details)
+    v.key(.Up, ui.Mods { opt: true }, .Parent)
+    if s.tab == 0 && s.input.len == 0 && removable(s.tree, s.selected) {
+        v.key(.Delete, ui.Mods {}, .AskDelete)
     }
 }
 
 fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
-    let w = v.width() - 48.0
-    let h = v.height() - 40.0
+    let w = v.width()
+    let h = v.height()
     let st = v.style(ui.Style { bg: .Some(rgb(BG)), clip_children: true })
-    let root = v.open_col("root", ui.Box { h: .Fill, style: st, pad: ui.Insets.xy(24.0, 20.0), gap: 12.0 })
+    let root = v.open_stack("root", ui.Box { h: .Fill, style: st })
     v.key(.Escape, ui.Mods {}, .Cancel)
-    if s.busy || s.pending { loading(mut v, s, w) }
-    else if s.picking { picker(mut v, s, w) }
-    else if s.tree.root_path.len == 0 { welcome(mut v, s, w) }
-    else if w < 700.0 || h < 385.0 {
+    let panel = v.open_col("surface", ui.Box { h: .Fill })
+    if s.removal is .Running { removal_view(mut v, s) }
+    else if !scanning(s) && s.picking { picker(mut v, s, w) }
+    else if !scanning(s) && (s.tree.root_path.len == 0 || s.choosing) { welcome(mut v, s, w) }
+    else if w < 748.0 || h < 520.0 {
         label(mut v, "Enlarge the window to view the scan.", 14.0, ui.FACE_REGULAR, MUTED)
-    } else if s.inspecting { issues_view(mut v, s, w, h) }
-    else if s.details { details_view(mut v, s, w) }
-    else {
-        header(mut v, s, w)
-        stats(mut v, s, w)
-        let body = h - 184.0
-        let left = if w < 970.0 { 350.0f32 } else if w > 1420.0 { 480.0f32 } else { w * 0.36 }
-        let hover = s.current
-        let main = v.open_row("main", ui.Box { h: .Fixed(body), gap: 22.0 })
-        list_panel(mut v, s, left, body, mut hover)
-        map_panel(mut v, s, w - left - 22.0, body, mut hover)
-        v.end(move main)
-        footer(mut v, s, w, hover)
-        if s.tree.root_path.len > 0 { v.key(.F { n: 5 }, ui.Mods {}, .Scan) }
-        v.key(.Char { ch: 'o' }, ui.Mods { ctrl: true }, .Browse)
-        v.key(.Char { ch: 'o' }, ui.Mods { cmd: true }, .Browse)
-        v.key(.Char { ch: 'i' }, ui.Mods { ctrl: true }, .Details)
-        v.key(.Char { ch: 'i' }, ui.Mods { cmd: true }, .Details)
-        v.key(.Up, ui.Mods { opt: true }, .Parent)
-    }
+    } else if !scanning(s) && (s.inspecting || s.details) {
+        v.col("inspect", ui.Box { h: .Fill, pad: ui.Insets.xy(24.0, 20.0), gap: 12.0 }) { mut v =>
+            if s.inspecting { issues_view(mut v, s, w - 48.0, h - 40.0) }
+            else { details_view(mut v, s, w - 48.0) }
+        }
+    } else { workspace(mut v, s, w, h) }
+    v.end(move panel)
+    if s.removal is .Confirm(id) { confirmation(mut v, s, id) }
     v.end(move root)
 }

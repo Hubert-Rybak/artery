@@ -1,0 +1,109 @@
+/// Small vector icons drawn in the native canvas on all three platforms.
+namespace artery
+
+@derive(Copy, Eq)
+enum Glyph { Zoom, Details, Reveal, Copy, Trash, Drive, Home, Right, Below }
+
+fn square(mut c: ui.canvas.Ctx, x: f32, y: f32, x2: f32, y2: f32, color: u32) {
+    let a = ui.canvas.Pt.new(x, y)
+    let b = ui.canvas.Pt.new(x2, y)
+    let d = ui.canvas.Pt.new(x, y2)
+    let e = ui.canvas.Pt.new(x2, y2)
+    c.tri_solid(a, b, d, rgb(color), 0)
+    c.tri_solid(b, e, d, rgb(color), 0)
+}
+
+fn outline(mut c: ui.canvas.Ctx, x: f32, y: f32, x2: f32, y2: f32, color: u32) {
+    line(mut c, x, y, x2, y, 1.65, color)
+    line(mut c, x2, y, x2, y2, 1.65, color)
+    line(mut c, x2, y2, x, y2, 1.65, color)
+    line(mut c, x, y2, x, y, 1.65, color)
+}
+
+fn folder_icon(mut v: ui.View<Msg>, color: u32) {
+    v.canvas_static("folder", ui.Size { w: 17.0, h: 16.0 }) { mut c =>
+        square(mut c, 1.0, 2.0, 7.0, 7.0, color)
+        square(mut c, 1.0, 4.0, 16.0, 14.0, color)
+        square(mut c, 1.0, 6.0, 16.0, 13.0, if color == GOLD { 0xffc745 } else { color })
+        line(mut c, 2.0, 5.5, 15.0, 5.5, 1.0, if color == GOLD { 0xffe6a3 } else { color })
+    }
+}
+
+fn file_icon(mut v: ui.View<Msg>, color: u32) {
+    v.canvas_static("file", ui.Size { w: 17.0, h: 16.0 }) { mut c =>
+        line(mut c, 3.0, 1.0, 10.0, 1.0, 1.2, color)
+        line(mut c, 3.0, 1.0, 3.0, 15.0, 1.2, color)
+        line(mut c, 10.0, 1.0, 14.0, 5.0, 1.2, color)
+        line(mut c, 10.0, 1.0, 10.0, 5.0, 1.2, color)
+        line(mut c, 10.0, 5.0, 14.0, 5.0, 1.2, color)
+        line(mut c, 14.0, 5.0, 14.0, 15.0, 1.2, color)
+        line(mut c, 3.0, 15.0, 14.0, 15.0, 1.2, color)
+        square(mut c, 2.5, 9.0, 14.5, 13.0, color)
+    }
+}
+
+fn glyph(mut v: ui.View<Msg>, key: str, symbol: Glyph, color: u32) {
+    v.canvas_static(key, ui.Size { w: 22.0, h: 22.0 }) { mut c =>
+        let pen = ui.canvas.StrokeStyle { width: 1.8, ink: rgb(color) }
+        match symbol {
+            .Zoom => {
+                c.arc(ui.canvas.Pt.new(9.0, 9.0), 6.6, 0.0, 6.284, pen)
+                line(mut c, 14.0, 14.0, 20.0, 20.0, 2.3, color)
+                line(mut c, 5.8, 9.0, 12.2, 9.0, 1.7, color)
+                line(mut c, 9.0, 5.8, 9.0, 12.2, 1.7, color)
+            }
+            .Details => {
+                c.arc(ui.canvas.Pt.new(11.0, 11.0), 8.7, 0.0, 6.284, pen)
+                line(mut c, 11.0, 10.0, 11.0, 16.0, 2.0, color)
+                line(mut c, 11.0, 6.0, 11.0, 6.5, 2.1, color)
+            }
+            .Reveal => {
+                line(mut c, 2.0, 4.0, 8.0, 4.0, 1.7, color)
+                line(mut c, 8.0, 4.0, 11.0, 7.0, 1.7, color)
+                line(mut c, 11.0, 7.0, 19.0, 7.0, 1.7, color)
+                line(mut c, 19.0, 7.0, 19.0, 10.0, 1.7, color)
+                line(mut c, 2.0, 4.0, 2.0, 18.0, 1.7, color)
+                line(mut c, 2.0, 18.0, 17.0, 18.0, 1.7, color)
+                line(mut c, 17.0, 18.0, 21.0, 10.0, 1.7, color)
+                line(mut c, 21.0, 10.0, 6.0, 10.0, 1.7, color)
+                line(mut c, 6.0, 10.0, 2.0, 18.0, 1.7, color)
+            }
+            .Copy => {
+                outline(mut c, 7.0, 7.0, 19.0, 20.0, color)
+                line(mut c, 4.0, 15.0, 2.5, 15.0, 1.6, color)
+                line(mut c, 2.5, 15.0, 2.5, 2.5, 1.6, color)
+                line(mut c, 2.5, 2.5, 15.0, 2.5, 1.6, color)
+                line(mut c, 15.0, 2.5, 15.0, 4.0, 1.6, color)
+            }
+            .Trash => {
+                line(mut c, 3.0, 5.5, 19.0, 5.5, 1.8, color)
+                line(mut c, 8.0, 2.5, 14.0, 2.5, 1.8, color)
+                line(mut c, 5.0, 6.0, 6.0, 19.0, 1.8, color)
+                line(mut c, 17.0, 6.0, 16.0, 19.0, 1.8, color)
+                line(mut c, 6.0, 19.0, 16.0, 19.0, 1.8, color)
+                line(mut c, 9.0, 9.0, 9.4, 16.0, 1.5, color)
+                line(mut c, 13.0, 9.0, 12.6, 16.0, 1.5, color)
+            }
+            .Drive => {
+                outline(mut c, 1.5, 12.0, 20.5, 18.0, color)
+                line(mut c, 1.5, 12.0, 5.0, 4.0, 1.7, color)
+                line(mut c, 20.5, 12.0, 17.0, 4.0, 1.7, color)
+                line(mut c, 5.0, 4.0, 17.0, 4.0, 1.7, color)
+                line(mut c, 15.5, 15.0, 17.0, 15.0, 2.0, SUCCESS)
+            }
+            .Home => {
+                line(mut c, 2.0, 10.0, 11.0, 2.0, 1.8, color)
+                line(mut c, 11.0, 2.0, 20.0, 10.0, 1.8, color)
+                line(mut c, 4.5, 8.0, 4.5, 19.0, 1.8, color)
+                line(mut c, 17.5, 8.0, 17.5, 19.0, 1.8, color)
+                line(mut c, 4.5, 19.0, 17.5, 19.0, 1.8, color)
+                outline(mut c, 9.0, 13.0, 13.0, 19.0, color)
+            }
+            .Right | .Below => {
+                outline(mut c, 2.0, 3.5, 20.0, 18.5, color)
+                if symbol == Glyph.Right { square(mut c, 10.0, 5.0, 18.5, 17.0, color) }
+                else { square(mut c, 3.5, 12.0, 18.5, 17.0, color) }
+            }
+        }
+    }
+}

@@ -3,7 +3,7 @@
 namespace artery
 
 pub const GROUPS: [str; 8] = ["Video", "Images", "Archives", "Documents", "Audio", "Code", "Apps", "Other"]
-pub const PALETTE: [u32; 8] = [0xff7167, 0x58c9b2, 0xaf91fa, 0x69acff, 0xf6bc64, 0x6ad4e9, 0xf588bc, 0x99a6be]
+pub const PALETTE: [u32; 8] = [0x008d9f, 0x049855, 0xc58b0a, 0x1672bb, 0x805ac4, 0x3e92ce, 0xcb4f69, 0x627591]
 
 pub fn family(ext: str) -> u64 {
     match ext {

@@ -23,7 +23,7 @@ fn scrollbar(mut v: ui.View<Msg>, r: Range) {
     let top = (r.height - thumb) * r.first.to_f32() / r.max.to_f32()
     v.col("scrollbar", ui.Box { w: .Fixed(12.0), h: .Fixed(r.height), align: .Center }) { mut v =>
         v.spacer("before", .Fixed(1.0), .Fixed(top))
-        block(mut v, "thumb", 5.0, thumb, 2.5, 0x585f70)
+        block(mut v, "thumb", 5.0, thumb, 2.5, 0x98a8bd)
     }
     v.on_drag(|e| {
         let fraction = ui.clamp01((e.ratio_y() * r.height - thumb * 0.5) / (r.height - thumb))

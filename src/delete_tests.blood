@@ -1,0 +1,139 @@
+namespace artery
+
+fn attempt(t: bdu.Tree, id: bdu.NodeId) -> (str, u64) needs { std.os.Libc } {
+    let count = std.sync.Atomic.new<u64>(0)
+    let err = remove_folder(t, id, count)
+    (err, std.sync.Atomic.into_inner<u64>(move count))
+}
+
+test "only a confirmed, complete folder inside the scan can be deleted" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = tmp.join("a folder")?
+        let keep = tmp.join("keep.txt")?
+        std.sys.Fs.make_dir_all(tmp.join("a folder/nested/empty")?)?
+        std.sys.write_text(tmp.join("a folder/.hidden")?, "1234")?
+        std.sys.write_text(tmp.join("a folder/nested/żółć.txt")?, "data")?
+        std.sys.write_text(keep, "ok")?
+        let s = read_fixture(tmp.path())
+        let target = s.folder.rows[0]
+        assert s.tree.is_dir(target)
+        assert !removable(s.tree, bdu.ROOT_ID)
+        assert !removable(s.tree, s.folder.rows[1])
+        assert attempt(s.tree, bdu.ROOT_ID).1 == 0
+        assert attempt(s.tree, s.folder.rows[1]).1 == 0
+        assert delete_path(s.tree, target) == path
+        let (error, removed) = attempt(s.tree, target)
+        assert error == ""
+        assert removed == 5
+        assert !std.sys.Fs.exists(path)?
+        assert std.sys.Fs.exists(keep)?
+        assert attempt(s.tree, target).1 == 0
+    }
+}
+
+test "unscanned and changed entries stop before any removal" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all(tmp.join("folder")?)?
+        let old = tmp.join("folder/a")?
+        let new_name = tmp.join("folder/b")?
+        std.sys.write_text(old, "1234")?
+        let s = read_fixture(tmp.path())
+        let target = s.folder.rows[0]
+        std.sys.write_text(new_name, "abc")?
+        let err = attempt(s.tree, target)
+        assert err.0.len > 0 && err.1 == 0
+        let second = read_fixture(tmp.path())
+        std.sys.write_text(old, "replacement")?
+        let again = attempt(second.tree, second.folder.rows[0])
+        assert again.0.len > 0 && again.1 == 0
+        assert std.sys.Fs.exists(old)? && std.sys.Fs.exists(new_name)?
+    }
+}
+
+@target(os: "linux", os: "macos")
+test "removing a directory unlinks its symlinks and preserves external targets" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let outside = tmp.join("outside")?
+        let inside = tmp.join("scan")?
+        std.sys.Fs.make_dir_all(outside)?
+        let keep = tmp.join("outside/keep")?
+        std.sys.write_text(keep, "do not remove")?
+        std.sys.Fs.make_dir_all(tmp.join("scan/nested")?)?
+        std.os.symlink(outside, tmp.join("scan/nested/link")?)?
+        std.os.link_bytes(keep, tmp.join("scan/nested/alias")?)?
+        let s = read_fixture(inside)
+        let target = s.folder.rows[0]
+        let (err, n) = attempt(s.tree, target)
+        assert err == "" && n == 3
+        assert std.sys.Fs.exists(keep)?
+        assert !std.sys.Fs.exists(tmp.join("scan/nested")?)?
+    }
+}
+
+@target(os: "linux", os: "macos")
+test "a replacement directory or symlink at the same path cannot be confirmed from an old scan" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let nested = tmp.join("nested")?
+        let original = tmp.join("original")?
+        std.sys.Fs.make_dir_all(nested)?
+        let s = read_fixture(tmp.path())
+        let id = s.folder.rows[0]
+        std.os.rename_bytes(nested, original)?
+        std.sys.Fs.make_dir_all(nested)?
+        let changed = attempt(s.tree, id)
+        assert changed.0.len > 0 && std.sys.Fs.exists(nested)?
+        std.os.rename_bytes(nested, tmp.join("second")?)?
+        std.os.symlink(original, nested)?
+        let (err, count) = attempt(s.tree, id)
+        assert err.len > 0 && count == 0
+        assert std.sys.Fs.exists(original)? && std.sys.Fs.exists(nested)?
+    }
+}
+
+test "a replacement file of identical size never inherits confirmation" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all(tmp.join("target")?)?
+        let file = tmp.join("target/file")?
+        let original = tmp.join("old")?
+        std.sys.write_text(file, "first")?
+        let s = read_fixture(tmp.path())
+        assert s.tree.identities.len() == s.tree.nodes.len()
+        std.sys.Fs.rename(file, original)?
+        std.sys.write_text(file, "other")?
+        let (error, n) = attempt(s.tree, s.folder.rows[0])
+        assert n == 0 && error.len > 0
+        assert std.sys.Fs.exists(file)? && std.sys.Fs.exists(original)?
+    }
+}
+
+@target(os: "linux", os: "macos")
+test "direction overrides and embedded newlines cannot disguise a confirmation path" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all(tmp.join("unsafe\u{202e}name")?)?
+        std.sys.Fs.make_dir_all(tmp.join("unsafe\nname")?)?
+        let s = read_fixture(tmp.path())
+        assert s.folder.rows.len() == 2
+        for id in s.folder.rows {
+            assert delete_path(s.tree, id).len == 0
+            assert attempt(s.tree, id).1 == 0
+        }
+    }
+}

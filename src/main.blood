@@ -2,11 +2,10 @@ namespace artery
 
 fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     let spec = ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 1240.0, h: 800.0 }, min: .Some(ui.Size { w: 840.0, h: 530.0 }) } }
-    spec.capacity = 4096
+    spec.capacity = 6144
     sh.window_with(ui.app.MAIN, "Artery", spec)
-    if s.busy || s.pending { sh.every("progress", std.time.millis(80), .Tick) }
+    if scanning(s) || s.removal is .Running { sh.every("progress", std.time.millis(72), .Tick) }
 }
-
 
 fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs { ui.WindowHost } {
     r.next(mut s, shell, draw, update) && r.open_error_count() == 0
@@ -20,11 +19,12 @@ struct Snapshot {
     folder: Folder
     atlas: Atlas
     elapsed: u64
+    capacity: Capacity
 }
 
 fn build_snapshot(path: str, apparent: bool, opts: bdu.ScanOpts, start: u64,
     plan: walk.FdPlan, prog: bdu.SlowProgress, ready: std.sync.WaitFlag
-) -> Option<Snapshot> needs { std.os.Libc, std.tasks.Tasks, walk.DarwinBulkSys } {
+) -> Option<Snapshot> needs { std.os.Libc, std.tasks.Tasks, walk.DarwinBulkSys, Volumes } {
     defer ready.notify_all()
     let done = std.sync.WaitFlag.new()
     let (tree, scanner) = bdu.run_tree_scan_bg<bdu.NoOpenHook>(path, opts, start, plan, prog, bdu.NoOpenHook {}, done)
@@ -37,14 +37,14 @@ fn build_snapshot(path: str, apparent: bool, opts: bdu.ScanOpts, start: u64,
     if prog.is_cancelled() { return .None }
     let f = folder(tree, idx, bdu.ROOT_ID, apparent)
     let map = atlas(tree, idx, f, bdu.ROOT_ID, apparent)
-    .Some(Snapshot { tree, idx, folder: f, atlas: map, elapsed: (std.perf.now_ns() - start) / 1_000_000 })
+    .Some(Snapshot { tree, idx, folder: f, atlas: map, capacity: disk_capacity(path), elapsed: (std.perf.now_ns() - start) / 1_000_000 })
 }
 
-fn scan(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs { ui.WindowHost, std.os.Libc, std.tasks.Tasks, walk.DarwinBulkSys } {
+fn scan(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs { ui.WindowHost, std.os.Libc, std.tasks.Tasks, walk.DarwinBulkSys, Volumes } {
     s.pending = false
     s.busy = true
-    s.cancel = false
-    s.status = "Scanning"
+    s.live = Live {}
+    s.status = ""
     let path = s.path.clone()
     let opts = bdu.ScanOpts.default()
     opts.one_file_system = true
@@ -52,30 +52,36 @@ fn scan(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs { ui
     let plan = walk.compute_fd_plan_reserved(0, 32)
     let start = std.perf.now_ns()
     let prog = bdu.SlowProgress.new(plan.workers, start, bdu.SLOW_SCAN_INTERVAL_NS, true)
+    prog.restart(start)
+    prog.cfg.preview = true
+    prog.cfg.apparent = s.apparent
     let done = std.sync.WaitFlag.new()
     let live = true
     let apparent = s.apparent
     let result = scope {
         let job = fork { build_snapshot(path, apparent, opts, start, plan, prog, done) }
-        while !done.is_set() && !s.cancel {
-            if prog.is_finished() { s.status = "Indexing" }
-            let (files, dirs, bytes) = prog.live()
-            s.files = files
-            s.dirs = dirs
-            s.bytes = bytes
-            r.invalidate_all()
+        let next = start
+        while !done.is_set() {
+            if s.cancel { prog.cancel() }
+            let now = std.perf.now_ns()
+            if now >= next {
+                s.live = sample_progress(prog, start)
+                next = now + 55_000_000
+                r.invalidate_all()
+            }
             if !turn(mut r, mut s) { live = false; break }
         }
-        if !live || s.cancel { prog.cancel() }
+        if !live { prog.cancel() }
         std.tasks.Task.join_ok(move job)
     }
     std.sync.WaitFlag.close(move done)
     bdu.SlowProgress.close(move prog)
+    s.live = Live {}
     s.busy = false
     s.status = if s.cancel { "Scan stopped" } else { "" }
     if !s.cancel && live {
         if move result is .Some(snapshot) {
-            let Snapshot { tree, idx, folder, atlas, elapsed } = move snapshot
+            let Snapshot { tree, idx, folder, atlas, elapsed, capacity } = move snapshot
             s.tree = move tree
             s.idx = move idx
             s.folder = move folder
@@ -87,32 +93,127 @@ fn scan(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs { ui
             reset_filter(mut s)
             refresh(mut s)
             s.elapsed = elapsed
+            s.capacity = capacity
+            if s.return_path.len > 0 { restore_folder(mut s) }
         } else {
             s.status = "Cannot scan this folder. Check the path and permissions."
         }
     }
-    s.files = s.tree.file_count
-    s.dirs = s.tree.dir_count
-    s.bytes = s.tree.nodes[0].dsize
+    if s.deletion_notice.len > 0 {
+        s.status = if s.status.len > 0 { "${s.deletion_notice}  ${s.status}" } else { s.deletion_notice.clone() }
+        s.deletion_notice = ""
+    }
+    s.return_path = ""
+    s.cancel = false
     r.invalidate_all()
     live
+}
+
+/// After deleting the zoomed folder return to its surviving parent. Match
+/// paths, since a rescan can give a completely different item the same ID.
+fn restore_folder(mut s: State) {
+    let dir = bdu.ROOT_ID
+    loop {
+        let path = s.tree.path_of(dir)
+        if path == s.return_path { break }
+        let (a, b) = span(s.tree, dir)
+        let found = for i in a..b {
+            let child = s.tree.children[i]
+            if !s.tree.is_dir(child) { continue }
+            let candidate = s.tree.path_of(child)
+            if s.return_path == candidate || (s.return_path.starts_with(candidate)
+                && s.return_path.len > candidate.len && s.return_path.byte(candidate.len) == bdu.dir_trail_sep(std.os.target_os())) {
+                dir = child
+                break true
+            }
+        } else { false }
+        if !found { break }
+    }
+    if dir != bdu.ROOT_ID { navigate(mut s, dir) }
+}
+
+fn delete_job(t: bdu.Tree, id: bdu.NodeId, progress: std.sync.Atomic<u64>, ready: std.sync.WaitFlag) -> str needs { std.os.Libc } {
+    defer ready.notify_all()
+    remove_folder(t, id, progress)
+}
+
+fn delete_selected(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, id: bdu.NodeId) -> bool
+    needs { ui.WindowHost, std.os.Libc, std.tasks.Tasks } {
+    if !removable(s.tree, id) || s.selected != id || s.location.value.len == 0
+        || delete_path(s.tree, id) != s.location.value {
+        s.removal = .Idle
+        s.status = "Selection changed. Choose the folder again."
+        return true
+    }
+    s.removal = .Running
+    s.deleting_path = s.location.value.clone()
+    s.removing_total = s.tree.items_of(id) + 1
+    s.removed = 0
+    s.details = false
+    s.path = s.tree.root_path.clone()
+    let back = if s.current == id { s.tree.nodes[id.raw.to_u64()].parent } else { s.current }
+    s.return_path = s.tree.path_of(back)
+    // Detach the snapshot for the worker. Even a failed removal can have
+    // changed it, so a failed or cancelled refresh must never restore it.
+    let old = bdu.Tree.new("", "", 0, 0, 0, 0)
+    std.mem.swap(mut s.tree, mut old)
+    s.idx = Index {}
+    s.folder = Folder {}
+    s.atlas = Atlas {}
+    s.results.clear()
+    s.depths.clear()
+    s.issues.clear()
+    s.selected = bdu.ROOT_ID
+    s.current = bdu.ROOT_ID
+    reset_filter(mut s)
+    let progress = std.sync.Atomic.new<u64>(0)
+    let ready = std.sync.WaitFlag.new()
+    let live = true
+    let error = scope {
+        let job = fork { delete_job(old, id, progress, ready) }
+        while !ready.is_set() {
+            s.removed = progress.load(.Relaxed)
+            r.invalidate_all()
+            if !turn(mut r, mut s) { live = false; break }
+        }
+        std.tasks.Task.join_ok(move job)
+    }
+    std.sync.WaitFlag.close(move ready)
+    let removed = std.sync.Atomic.into_inner<u64>(move progress)
+    s.removal = .Idle
+    s.deletion_notice = if error.len == 0 { "Folder deleted permanently." }
+        else if removed > 0 { "Partial deletion. ${count_text(removed)} removed. ${error}." }
+        else { "Nothing deleted. ${error}." }
+    s.deleting_path = ""
+    s.pending = true
+    r.invalidate_all()
+    live
+}
+
+fn start_state(home: str, cwd: str, arg: str) -> State {
+    let direct = arg.len > 0 && !arg.starts_with("--headless") && arg != "--frames" && !arg.starts_with("-psn_")
+    let path = if direct { std.path.anchor_in(std.path.host_flavor(), cwd, arg) } else { "" }
+    State { home: home.clone(), path, pending: direct, reload_volumes: !direct, tree: bdu.Tree.new("", "", 0, 0, 0, 0) }
 }
 
 pub fn main() -> u8 {
     provide {
         std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess,
-        ui.desktop.DesktopSys, ui.desktop.Host.Live,
+        ui.desktop.DesktopSys, ui.desktop.Host.Live, Volumes,
         std.os.FdAtSys, std.os.Libc, walk.DarwinBulkSys,
         std.tasks.Tasks = std.tasks.PoolTasks, ui.WindowHost
     } {
         let args = std.os.args()
         let home = std.sys.Env.var("HOME") ?? std.sys.Env.var("USERPROFILE") ?? "."
         let cwd = std.sys.cwd() ?? "."
-        let path = std.path.anchor_in(std.path.host_flavor(), cwd, args.get(0) ?? home.clone())
-        let s = State { home, path, tree: bdu.Tree.new("", "", 0, 0, 0, 0) }
+        let s = start_state(home, cwd, args.get(0) ?? "")
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         while turn(mut r, mut s) {
+            if s.reload_volumes { s.volumes = mounted_roots(); s.reload_volumes = false; r.invalidate_all() }
+            if s.removal is .Queued(id) {
+                if !delete_selected(mut r, mut s, id) { break }
+            }
             if s.browse { choose(mut s); r.invalidate_all() }
             if s.load_dir { list_folders(mut s); r.invalidate_all() }
             if s.reveal {

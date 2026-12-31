@@ -54,15 +54,3 @@ fn issues_view(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
     v.end(move window)
     scrolling(mut v, r, s.picker_offset, 40.0)
 }
-
-fn welcome(mut v: ui.View<Msg>, s: State, w: f32) {
-    v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 14.0 }) { mut v =>
-        v.row("brand", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v => brand(mut v) }
-        label(mut v, "Following paths through your filesystem", 15.0, ui.FACE_MEDIUM, MUTED)
-        v.spacer("gap", .Hug, .Fixed(18.0))
-        if s.status.len > 0 { label(mut v, s.status, 14.0, ui.FACE_MEDIUM, CORAL) }
-        let path = fit(mut v, bdu.human_sanitize_str(s.path), w - 50.0, 13.0, ui.FACE_MEDIUM)
-        label(mut v, path, 13.0, ui.FACE_MEDIUM, MUTED)
-        chip(mut v, "open", "Open folder", .Browse, true)
-    }
-}

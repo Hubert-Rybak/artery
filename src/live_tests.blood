@@ -1,0 +1,155 @@
+namespace artery
+
+test "starting without a folder always waits for the user's choice" {
+    let home = if std.os.windows() { "C:\\Users" } else { "/home" }
+    let s = start_state(home, home, "")
+    assert !scanning(s) && s.tree.root_path.len == 0 && s.reload_volumes
+    action(mut s, .Cancel)
+    assert !scanning(s)
+    action(mut s, .Accept)
+    assert !s.pending
+    action(mut s, .Start(home.clone()))
+    assert s.pending && s.path == home
+    let direct = start_state(home, home, home)
+    assert direct.pending && direct.path == home
+    assert !start_state(home, home, "--headless-render").pending
+}
+
+test "confirmation belongs to the shown folder and ignores stale or unrelated input" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, Volumes, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all(tmp.join("a")?)?
+        std.sys.Fs.make_dir_all(tmp.join("b")?)?
+        let s = read_fixture(tmp.path())
+        let id = s.results[0]
+        action(mut s, .AskDelete)
+        assert s.removal is .Idle
+        action(mut s, .Pick(id))
+        action(mut s, .ConfirmDelete(id))
+        assert s.removal is .Idle
+        action(mut s, .AskDelete)
+        assert s.removal == Removal.Confirm(id) && s.location.value == s.tree.path_of(id)
+        action(mut s, .Scan)
+        action(mut s, .ConfirmDelete(s.results[1]))
+        assert !s.pending && s.removal == Removal.Confirm(id)
+        action(mut s, .Cancel)
+        action(mut s, .ConfirmDelete(id))
+        assert s.removal is .Idle && std.sys.Fs.exists(tmp.join("a")?)?
+        s.busy = true
+        action(mut s, .AskDelete)
+        assert s.removal is .Idle
+        s.busy = false
+        action(mut s, .AskDelete)
+        action(mut s, .ConfirmDelete(id))
+        assert s.removal == Removal.Queued(id)
+    }
+}
+
+test "worker previews include nested and flat files, and preserve the weight of the tail" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, Volumes, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        for i in 0..103u64 { std.sys.write_text(tmp.join("flat-${i}.txt")?, "a")? }
+        for i in 0..4u64 {
+            std.sys.Fs.make_dir_all(tmp.join("a/${i}")?)?
+            std.sys.write_text(tmp.join("a/${i}/c.mp4")?, "12345")?
+        }
+        std.sys.Fs.make_dir_all(tmp.join("b")?)?
+        std.sys.write_text(tmp.join("b/large")?, "1234567890")?
+        let plan = walk.compute_fd_plan_reserved(0, 32)
+        let start = std.perf.now_ns()
+        let prog = bdu.SlowProgress.new(plan.workers, start, 10000000, true)
+        prog.cfg.preview = true
+        prog.cfg.apparent = true
+        prog.restart(start)
+        let ready = std.sync.WaitFlag.new()
+        let result = build_snapshot(tmp.path(), true, bdu.ScanOpts.default(), start, plan, prog, ready)
+        let live = sample_progress(prog, start)
+        let finished = ready.is_set()
+        prog.restart(start)
+        let reset = prog.preview()
+        std.sync.WaitFlag.close(move ready)
+        bdu.SlowProgress.close(move prog)
+        assert result is .Some(_) && finished && live.indexing
+        assert live.totals.files == 108 && live.totals.dirs == 6
+        assert live.totals.bytes == 133 && live.totals.rows.len() == 66
+        assert live.totals.rows[0].name == "a" && live.totals.rows[0].bytes == 20
+        assert live.totals.rows[1].name == "b" && live.totals.rows[1].bytes == 10
+        let sum = 0.0f64
+        for tile in live.map.tiles { sum += tile.weight }
+        assert sum == 133.0 && live.map.end == 49
+        assert reset.files == 0 && reset.rows.len() == 0
+    }
+}
+
+test "a flat preview keeps the largest real files and accounts for the complete folder" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, Volumes, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let text = ""
+        for i in 1..161u64 {
+            text.push("x")
+            std.sys.write_text(tmp.join("sample-${i}")?, text)?
+        }
+        let plan = walk.compute_fd_plan_reserved(0, 32)
+        let start = std.perf.now_ns()
+        let prog = bdu.SlowProgress.new(plan.workers, start, 10000000, true)
+        prog.cfg.preview = true
+        prog.cfg.apparent = true
+        prog.restart(start)
+        let ready = std.sync.WaitFlag.new()
+        let result = build_snapshot(tmp.path(), true, bdu.ScanOpts.default(), start, plan, prog, ready)
+        let p = prog.preview()
+        std.sync.WaitFlag.close(move ready)
+        bdu.SlowProgress.close(move prog)
+        assert result is .Some(_)
+        assert p.files == 160 && p.bytes == 12880 && p.rows.len() == 64
+        for i in 0..64u64 {
+            assert p.rows[i].bytes == 160 - i
+            assert p.rows[i].name == "sample-${160 - i}"
+        }
+    }
+}
+
+test "scanning only accepts cancellation and safe view changes" {
+    let path = if std.os.windows() { "C:\\" } else { "/" }
+    let s = start_state(path, path, path)
+    action(mut s, .Mode(1))
+    action(mut s, .Details)
+    action(mut s, .AskDelete)
+    action(mut s, .Start("other"))
+    action(mut s, .Scroll(7.5))
+    action(mut s, .Layout(1))
+    action(mut s, .Split(0.38))
+    action(mut s, .Labels)
+    assert !s.apparent && !s.details && s.removal is .Idle && s.path == path
+    assert s.preview_offset == 7.5 && s.offset == 0.0 && s.below && !s.labels
+    assert s.below_ratio == 0.38
+    action(mut s, .Cancel)
+    assert s.cancel
+}
+
+test "collapsing a branch or changing the sort cannot leave a hidden child selected for deletion" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all(tmp.join("folder/child")?)?
+        let s = read_fixture(tmp.path())
+        action(mut s, .Expand(0))
+        let child = s.results[1]
+        action(mut s, .Pick(child))
+        action(mut s, .Expand(0))
+        assert s.selected == s.current
+        action(mut s, .Expand(0))
+        action(mut s, .Pick(child))
+        action(mut s, .Sort)
+        assert s.selected == s.current
+        action(mut s, .AskDelete)
+        assert s.removal is .Idle
+    }
+}

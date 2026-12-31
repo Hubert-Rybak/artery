@@ -1,129 +1,218 @@
+/// A bounded treemap drawn entirely by Blood's native UI toolkit.
 namespace artery
 
-/// Visible tiles are regular Blood controls, with keyboard focus and
-/// hit testing supplied by the same layout that paints them.
-fn mosaic(mut v: ui.View<Msg>, s: State, lo: u64, hi: u64, w: f32, h: f32, mut hover: bdu.NodeId) {
+const PEAK: [u32; 8] = [0x00e8ed, 0x27ec82, 0xffdd2e, 0x34adff, 0xc39aff, 0x67d6fc, 0xff7790, 0xa2b9d1]
+const DEPTH: [u32; 4] = [0x145bbc, 0x008d9f, 0x039355, 0xc48c0a]
+const LIT: [u32; 4] = [0x239fff, 0x00e8ed, 0x22f778, 0xffec23]
+
+/// Sample a curved highlight on an adaptive grid. Each leaf takes at most
+/// 128 triangles, with linear-light interpolation on the GPU. Shared corners
+/// use identical colors and coordinates, even on fractional display scales.
+fn cushion(mut v: ui.View<Msg>, w: f32, h: f32, edge: ui.Color, peak: ui.Color) {
+    v.canvas_static("cushion", ui.Size { w, h }) { mut c =>
+        let steps = if w >= 80.0 && h >= 50.0 { 8u64 } else if w < 24.0 || h < 24.0 { 4u64 } else { 6u64 }
+        let prev: [ui.Color; 9] = [edge; 9]
+        let top_left = edge
+        let left = edge
+        for j in 0..steps + 1 {
+            let y = j.to_f32() / steps.to_f32()
+            let dy = (y - 0.53) * 2.0
+            for i in 0..steps + 1 {
+                let x = i.to_f32() / steps.to_f32()
+                let dx = (x - 0.51) * 2.0
+                let distance = dx * dx + dy * dy
+                let light = 1.0 / (1.0 + 3.15 * distance)
+                let t = 0.04 * x + 0.07 * y + 0.96 * light * light
+                let col = ui.Color { r: edge.r + (peak.r - edge.r) * t, g: edge.g + (peak.g - edge.g) * t,
+                    b: edge.b + (peak.b - edge.b) * t, a: 1.0 }
+                let top = prev[i]
+                if i > 0 && j > 0 {
+                    let x0 = (i - 1).to_f32() / steps.to_f32() * w
+                    let y0 = (j - 1).to_f32() / steps.to_f32() * h
+                    let a = ui.canvas.Pt.new(x0, y0)
+                    let b = ui.canvas.Pt.new(x * w, y0)
+                    let d = ui.canvas.Pt.new(x0, y * h)
+                    let e = ui.canvas.Pt.new(x * w, y * h)
+                    if (i * 2 > steps) == (j * 2 > steps) {
+                        c.tri(a, b, d, top_left, top, left, 0)
+                        c.tri(b, e, d, top, col, left, 0)
+                    } else {
+                        c.tri(a, b, e, top_left, top, col, 0)
+                        c.tri(a, e, d, top_left, col, left, 0)
+                    }
+                }
+                prev[i] = col
+                top_left = top
+                left = col
+            }
+        }
+    }
+}
+
+fn mosaic(mut v: ui.View<Msg>, s: State, a: Atlas, lo: u64, hi: u64, w: f32, h: f32, level: u64, mut hover: bdu.NodeId) {
     if lo >= hi || w < 1.0 || h < 1.0 { return }
     if hi == lo + 1 {
-        tile_view(mut v, s, lo, w, h, mut hover)
+        tile_view(mut v, s, a, lo, w, h, level, mut hover)
         return
     }
-    let (mid, fraction) = partition(s.atlas, lo, hi)
+    let (mid, fraction) = partition(a, lo, hi)
     let horizontal = w >= h
-    let gap = if w > 80.0 && h > 80.0 { 4.0f32 } else { 2.0f32 }
+    let gap = if w > 14.0 && h > 14.0 { 1.0f32 } else { 0.0f32 }
     let length = (if horizontal { w } else { h }) - gap
     let cut = length * fraction
     let box = ui.Box { w: .Fixed(w), h: .Fixed(h), gap }
     let g = if horizontal { v.open_row_ix(lo, box) } else { v.open_col_ix(lo, box) }
     if horizontal {
-        mosaic(mut v, s, lo, mid, cut, h, mut hover)
-        mosaic(mut v, s, mid, hi, length - cut, h, mut hover)
+        mosaic(mut v, s, a, lo, mid, cut, h, level, mut hover)
+        mosaic(mut v, s, a, mid, hi, length - cut, h, level, mut hover)
     } else {
-        mosaic(mut v, s, lo, mid, w, cut, mut hover)
-        mosaic(mut v, s, mid, hi, w, length - cut, mut hover)
+        mosaic(mut v, s, a, lo, mid, w, cut, level, mut hover)
+        mosaic(mut v, s, a, mid, hi, w, length - cut, level, mut hover)
     }
     v.end(move g)
 }
 
-fn tile_view(mut v: ui.View<Msg>, s: State, i: u64, w: f32, h: f32, mut hover: bdu.NodeId) {
-    let x = s.atlas.tiles[i]
+fn tile_title(s: State, x: Tile) -> str {
+    if scanning(s) {
+        if x.rest > 0 { return "Other entries" }
+        return bdu.human_sanitize_str(s.live.totals.rows[x.skip].name)
+    }
+    if x.range { "Items ${count_text(x.skip + 1)}–${count_text(x.skip + x.rest)}" }
+    else if x.rest > 0 { "${GROUPS[x.group]} · ${count_text(x.rest)}" }
+    else { name(s.tree, x.id) }
+}
+
+fn tile_view(mut v: ui.View<Msg>, s: State, a: Atlas, i: u64, w: f32, h: f32, level: u64, mut hover: bdu.NodeId) {
+    let x = a.tiles[i]
     let id = x.id
-    let dir = s.tree.is_dir(id)
-    let nested = x.start < x.end && w >= 100.0 && h >= 84.0
-    let selected = (id == s.selected || id == hover) && id != s.current && x.rest == 0
-    let pad = if nested { 5.0f32 } else if w > 100.0 && h > 56.0 { 10.0f32 } else { 4.0f32 }
-    let color = rgb(PALETTE[x.group])
-    let shade = (i % 5).to_f32() * 0.036
-    let dim = if x.rest > 0 { s.group != NONE && s.group != x.group } else { !dir && !matches(s, id) }
-    let top = if nested { rgb(0x282d37) } else { ui.Color.mix_srgb(color, rgb(INK), 0.08 + shade) }
-    let bottom = if nested { rgb(0x21252e) } else { ui.Color.mix_srgb(color, rgb(BG), 0.06 + shade) }
-    let st = v.style(ui.Style {
-        gradient: .Some(ui.Gradient { from: top, to: bottom, vertical: true }),
-        radius: if w > 42.0 && h > 42.0 { 7.0 } else { 3.0 },
-        border_w: if selected { 2.0 } else { 1.0 },
-        border: .Some(if selected { rgb(INK) } else { ui.Color.clear() }),
-        hover_border: .Some(rgb(INK)), pressed_border: .Some(rgb(INK)),
-        opacity: if dim { 0.26 } else { 1.0 }, hover_opacity: .Some(1.0),
-        clip_children: true
-    })
+    let busy = scanning(s)
+    let dir = !busy && s.tree.is_dir(id)
+    let nested = x.start < x.end && w >= 86.0 && h >= 65.0
+    let selected = !busy && (id == s.selected || id == hover) && id != s.current && x.rest == 0
+    let color = if !busy && s.by_depth { DEPTH[level] } else { PALETTE[x.group] }
+    let peak = if !busy && s.by_depth { LIT[level] } else { PEAK[x.group] }
+    let dim = !busy && (if x.rest > 0 { s.group != NONE && s.group != x.group } else { !dir && !matches(s, id) })
+    let ink = ui.Color.mix_srgb(rgb(color), rgb(0x001222), if nested { 0.48 } else { 0.22 })
     let key = v.id_at("tile", i)
-    if v.is_hovered(key) { hover = id }
-    let g = v.open_col_at("tile", i, ui.Box {
-        w: .Fixed(w), h: .Fixed(h), pad: ui.Insets.all(pad), style: st, gap: 3.0
+    let over = !busy && v.is_hovered(key)
+    if over && x.rest == 0 { hover = id }
+    let focus = over || selected
+    let outline = if focus && w >= 10.0 && h >= 10.0 { 2.0f32 } else { 0.0f32 }
+    let st = v.style(ui.Style {
+        bg: .Some(ink), border_w: outline, border: .Some(rgb(if selected { 0xffdc5c } else { BG })),
+        opacity: if dim { 0.25 } else { 1.0 }, hover_opacity: .Some(1.0), clip_children: true
     })
-    if x.rest > 0 { v.on_click(.Bucket(i)) }
-    else { v.on_click(.Open(id)); v.on_right_click(.Select(id)) }
-    let text = if x.range {
-        "Items ${count_text(x.skip + 1)}–${count_text(x.skip + x.rest)}"
-    } else if x.rest > 0 {
-        "${GROUPS[x.group]} · ${count_text(x.rest)}"
-    } else { name(s.tree, id) }
+    let g = v.open_stack_at("tile", i, ui.Box { w: .Fixed(w), h: .Fixed(h), style: st })
+    let text = tile_title(s, x)
     let bytes = human(if x.weight >= std.u64.MAX.to_f64() { std.u64.MAX } else { x.weight.to_u64() })
-    v.describe_click_label("${text}  ${bytes}")
+    if !busy {
+        if x.rest > 0 { v.on_click(.Bucket(i)) }
+        else { v.on_click(.Open(id)); v.on_right_click(.Select(id)) }
+        v.describe_click_label("${text}  ${bytes}")
+    }
+    let width = w - 2.0 * outline
+    let height = h - 2.0 * outline
     if nested {
-        let show_size = w > 168.0
-        let title = fit(mut v, text, w - (if show_size { 118.0 } else { 44.0 }), 12.0, ui.FACE_SEMIBOLD)
-        v.row("title", ui.Box { h: .Fixed(24.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
-            folder_icon(mut v, MUTED)
-            label(mut v, title, 12.0, ui.FACE_SEMIBOLD, INK)
-            if show_size { v.space(); label(mut v, bytes, 11.0, ui.FACE_MEDIUM, MUTED) }
+        let header_h = if s.labels { 23.0f32 } else { 0.0f32 }
+        let children = v.open_col("children", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets.all(1.0) })
+        if s.labels {
+            let show_size = width > 171.0
+            let title = fit(mut v, text, width - (if show_size { 118.0 } else { 38.0 }), 12.0, ui.FACE_SEMIBOLD)
+            v.row("title", ui.Box { h: .Fixed(header_h), align: .Center, gap: 5.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                folder_icon(mut v, GOLD)
+                label(mut v, title, 12.0, ui.FACE_SEMIBOLD, BG)
+                if show_size { v.space(); label(mut v, bytes, 11.5, ui.FACE_MEDIUM, BG) }
+            }
         }
-        mosaic(mut v, s, x.start, x.end, w - 12.0, h - 39.0, mut hover)
-    } else if w >= 38.0 && h >= 26.0 {
-        let big = w > 150.0 && h > 80.0
-        let size = if big { 15.0f32 } else { 12.0f32 }
-        let title = fit(mut v, text, w - 2.0 * pad - 3.0, size, ui.FACE_SEMIBOLD)
-        if dir && x.rest == 0 && h > 90.0 && w > 90.0 { folder_icon(mut v, BG) }
-        label(mut v, title, size, ui.FACE_SEMIBOLD, BG)
-        if w > 84.0 && h > 54.0 { label(mut v, bytes, 12.0, ui.FACE_MEDIUM, 0x242632) }
+        mosaic(mut v, s, a, x.start, x.end, width - 2.0, height - 2.0 - header_h, level + 1, mut hover)
+        v.end(move children)
+    } else {
+        if s.shading && width > 3.0 && height > 3.0 {
+            let edge = ui.Color.mix_srgb(rgb(color), rgb(0x001525), 0.48)
+            cushion(mut v, width, height, edge, rgb(peak))
+        }
+        if s.labels && width >= 55.0 && height >= 24.0 {
+            let big = width > 158.0 && height > 80.0
+            let size = if big { 14.0f32 } else { 12.0f32 }
+            let pad = if big { 9.0f32 } else { 5.0f32 }
+            let title = fit(mut v, text, width - 2.0 * pad, size, ui.FACE_SEMIBOLD)
+            v.col("label", ui.Box { w: .Fixed(width), h: .Fixed(height), gap: 2.0, pad: ui.Insets.xy(pad, pad - 2.0) }) { mut v =>
+                label(mut v, title, size, ui.FACE_SEMIBOLD, BG)
+                if width > 105.0 && height > 72.0 { label(mut v, bytes, 12.0, ui.FACE_MEDIUM, BG) }
+            }
+        }
     }
     v.end(move g)
 }
 
-fn legend_break(mut v: ui.View<Msg>, s: State, width: f32) -> u64 {
-    let used = 0.0f32
-    for i in 0..8u64 {
-        if s.folder.palette[i] == 0 { continue }
-        used += v.measure_text(GROUPS[i], ui.Font.sized(12.0, ui.FACE_MEDIUM)) + 33.0
-        if used > width { return i }
-    }
-    8
-}
-
-fn legend(mut v: ui.View<Msg>, s: State, lo: u64, hi: u64) {
-    v.row("legend${lo}", ui.Box { h: .Fixed(32.0), align: .Center, gap: 5.0 }) { mut v =>
-        for i in lo..hi {
-            if s.folder.palette[i] == 0 { continue }
+fn legend(mut v: ui.View<Msg>, s: State, w: f32) {
+    let busy = scanning(s)
+    let by_type = !busy && !s.by_depth
+    let n = 0u64
+    if busy { n = 3 }
+    else if s.by_depth { n = 4 }
+    else { for i in 0..8u64 { if s.folder.palette[i] > 0 { n += 1 } } }
+    if n == 0 { return }
+    let width = (w - (n - 1).to_f32() * 3.0) / n.to_f32()
+    v.row("legend", ui.Box { h: .Fixed(32.0), align: .Center, gap: 3.0 }) { mut v =>
+        for i in 0..8u64 {
+            if !by_type && i >= n { break }
+            if by_type && s.folder.palette[i] == 0 { continue }
+            let palette: [u64; 3] = [0, 3, 7]
+            let labels: [str; 3] = ["Folders", "Files", "Other entries"]
+            let color = rgb(if busy { PALETTE[palette[i]] } else if s.by_depth { DEPTH[i] } else { PALETTE[i] })
+            let top = ui.Color.mix_srgb(color, rgb(0x001222), 0.19)
+            let bottom = ui.Color.mix_srgb(color, rgb(0x001222), 0.46)
+            let active = by_type && i == s.group
             let st = v.style(ui.Style {
-                bg: .Some(if i == s.group { rgb(HOVER) } else { ui.Color.clear() }),
-                radius: 5.0, hover_bg: .Some(rgb(HOVER))
+                gradient: .Some(ui.Gradient { from: top, to: bottom, vertical: true }),
+                border_w: if active { 2.0 } else { 1.0 }, border: .Some(if active { rgb(GOLD) } else { ui.Color.clear() }),
+                hover_border: if by_type { .Some(rgb(INK)) } else { .None }
             })
-            v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(26.0), gap: 6.0, align: .Center, style: st, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-                v.on_click(.Group(i))
-                block(mut v, "dot", 9.0, 9.0, 3.0, PALETTE[i])
-                label(mut v, GROUPS[i], 12.0, ui.FACE_MEDIUM, MUTED)
+            v.row_ix(i, ui.Box { w: .Fixed(width), h: .Fixed(25.0), justify: .Center, align: .Center, style: st }) { mut v =>
+                let text = if busy { labels[i].clone() } else if s.by_depth { "Level ${i + 1}" }
+                    else if i == 3 && width < 82.0 { "Docs" } else { GROUPS[i].clone() }
+                if by_type {
+                    v.on_click(.Group(i))
+                    v.describe_click_label("${GROUPS[i]}  ${human(s.folder.palette[i])}")
+                }
+                let title = fit(mut v, text, width - 6.0, 12.0, ui.FACE_SEMIBOLD)
+                label(mut v, title, 12.0, ui.FACE_SEMIBOLD, BG)
             }
         }
     }
 }
 
 fn map_panel(mut v: ui.View<Msg>, s: State, w: f32, h: f32, mut hover: bdu.NodeId) {
-    let g = v.open_col("map", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 10.0 })
-    v.row("head", ui.Box { h: .Fixed(32.0), align: .Center }) { mut v =>
-        label(mut v, "Treemap", 17.0, ui.FACE_SEMIBOLD, INK)
+    let busy = scanning(s)
+    let total = if busy { s.live.totals.bytes } else { s.tree.bytes_of(s.current, s.apparent) }
+    let count = if busy { s.live.map.end } else { s.atlas.end }
+    let show_legend = s.legend && count > 0
+    let g = v.open_col("map", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets.xy(6.0, 0.0) })
+    v.row("head", ui.Box { h: .Fixed(40.0), align: .Center, gap: 9.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+        label(mut v, "Treemap", 15.0, ui.FACE_SEMIBOLD, INK)
+        label(mut v, human(total), 14.0, ui.FACE_SEMIBOLD, BLUE)
         v.space()
-        if w > 340.0 { label(mut v, "Select a folder to zoom in", 12.0, ui.FACE_REGULAR, MUTED) }
+        if w > 442.0 {
+            let hint = if busy { "Live estimate" } else { "Click a folder to zoom in" }
+            label(mut v, hint, 12.0, ui.FACE_REGULAR, MUTED)
+        }
     }
-    let split = legend_break(mut v, s, w)
-    if s.atlas.end == 0 {
-        let st = v.style(ui.Style { bg: .Some(rgb(PANEL)), radius: 10.0 })
-        v.col("empty", ui.Box { h: .Fill, style: st, align: .Center, justify: .Center }) { mut v =>
-            label(mut v, "No space used by entries", 15.0, ui.FACE_MEDIUM, MUTED)
+    let width = w - 12.0
+    let height = h - (if show_legend { 72.0 } else { 46.0 })
+    if count == 0 {
+        let st = v.style(ui.Style { bg: .Some(rgb(PANEL)) })
+        v.col("empty", ui.Box { h: .Fixed(height), style: st, align: .Center, justify: .Center }) { mut v =>
+            let message = if busy { "Measuring files and folders…" } else { "No space used by entries" }
+            label(mut v, message, 14.0, ui.FACE_MEDIUM, MUTED)
         }
     } else {
-        mosaic(mut v, s, 0, s.atlas.end, w, h - (if split < 8 { 126.0 } else { 84.0 }), mut hover)
+        let backing = v.style(ui.Style { bg: .Some(rgb(0x183544)), clip_children: true })
+        let chart = v.open_col("chart", ui.Box { w: .Fixed(width), h: .Fixed(height), style: backing })
+        if busy { mosaic(mut v, s, s.live.map, 0, count, width, height, 0, mut hover) }
+        else { mosaic(mut v, s, s.atlas, 0, count, width, height, 0, mut hover) }
+        v.end(move chart)
     }
-    legend(mut v, s, 0, split)
-    if split < 8 { legend(mut v, s, split, 8) }
+    if show_legend { legend(mut v, s, width) }
     v.end(move g)
 }
