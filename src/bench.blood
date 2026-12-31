@@ -1,0 +1,26 @@
+/// Headless benchmark for comparing scanner, index and treemap costs.
+namespace artery.bench
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemEnv, std.sys.SystemStdio, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, std.tasks.Tasks = std.tasks.PoolTasks
+    } {
+        let args = std.os.args()
+        let root = args.get(0) ?? "."
+        let opts = bdu.ScanOpts.default()
+        opts.one_file_system = true
+        opts.exclude_kernfs = true
+        let start = std.perf.now_ns()
+        let (tree, scan) = bdu.scan_tree_bytes_with_progress(root, move opts)
+        let walked = std.perf.now_ns()
+        let idx = artery.index_tree(tree)
+        let f = artery.folder(tree, idx, bdu.ROOT_ID, false)
+        let indexed = std.perf.now_ns()
+        let atlas = artery.atlas(tree, idx, f, bdu.ROOT_ID, false)
+        let end = std.perf.now_ns()
+        std.sys.Stdio.eprintln("files=${tree.file_count} folders=${tree.dir_count} links=${tree.symlink_count} errors=${tree.error_count} excluded=${tree.excluded_count} bytes=${tree.nodes[0].dsize} logical=${tree.nodes[0].asize}")
+        std.sys.Stdio.eprintln("types=${f.types.len()} tiles=${atlas.tiles.len()} scan_us=${(walked - start) / 1000} index_us=${(indexed - walked) / 1000} map_us=${(end - indexed) / 1000}")
+        if scan.root_errno != 0 || !tree.is_dir(bdu.ROOT_ID) { 1u8 } else { 0u8 }
+    }
+}

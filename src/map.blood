@@ -10,6 +10,7 @@ pub struct Tile {
     start: u64 = 0
     end: u64 = 0
     rest: u64 = 0
+    skip: u64 = 0
 }
 
 pub struct Atlas {
@@ -17,34 +18,51 @@ pub struct Atlas {
     end: u64 = 0
 }
 
-pub fn atlas(t: bdu.Tree, idx: Index, rows: Vec<bdu.NodeId>, root: bdu.NodeId, apparent: bool) -> Atlas {
+fn category(t: bdu.Tree, idx: Index, dominant: Vec<u8>, id: bdu.NodeId) -> u64 {
+    if t.is_dir(id) { dominant[t.nodes[id.raw.to_u64()].aux.to_u64()].to_u64() }
+    else { idx.colors[idx.ext[id.raw.to_u64()].to_u64()] }
+}
+
+pub fn atlas(t: bdu.Tree, idx: Index, f: Folder, root: bdu.NodeId, apparent: bool) -> Atlas {
     let a = Atlas {}
-    let end = append_level(mut a, t, idx, rows, root, apparent, 160, 0)
+    let end = append_level(mut a, t, idx, f.dominant, f.rows, root, apparent, 160, 0)
     a.end = end
     a
 }
 
 /// A parent passes its children a proportional tile budget. Tiny siblings
 /// are grouped with their combined weight, so they still claim their area.
-fn append_level(mut a: Atlas, t: bdu.Tree, idx: Index, rows: Vec<bdu.NodeId>, parent: bdu.NodeId, apparent: bool, budget: u64, depth: u64) -> u64 {
+fn append_level(mut a: Atlas, t: bdu.Tree, idx: Index, dominant: Vec<u8>, rows: Vec<bdu.NodeId>, parent: bdu.NodeId, apparent: bool, budget: u64, depth: u64) -> u64 {
     let start = a.tiles.len()
     let total = 0.0f64
-    let tail = 0.0f64
-    let omitted = 0u64
-    let limit = if budget > 36 { 36u64 } else { budget }
+    let weights: [f64; 8] = [0.0f64; 8]
+    let counts: [u64; 8] = [0u64; 8]
+    let limit = if budget > 48 { 48u64 } else { budget }
+    let parent_size = t.bytes_of(parent, apparent).to_f64()
     for id in rows {
         let n = t.bytes_of(id, apparent)
         if n == 0 { break }
         total += n.to_f64()
-        if a.tiles.len() - start >= limit {
-            tail += n.to_f64()
-            omitted += 1
+        let group = category(t, idx, dominant, id)
+        if a.tiles.len() - start >= limit || (rows.len() > limit && n.to_f64() * budget.to_f64() * 3.0 < parent_size) {
+            weights[group] += n.to_f64()
+            counts[group] += 1
         } else {
-            let group = if t.is_dir(id) { 7u64 } else { idx.colors[idx.ext[id.raw.to_u64()].to_u64()] }
             a.tiles.push(Tile { id, weight: n.to_f64(), group })
         }
     }
-    if omitted != 0 { a.tiles.push(Tile { id: parent, weight: tail, rest: omitted, group: 7 }) }
+    let skip = a.tiles.len() - start
+    for group in 0..8u64 {
+        if counts[group] == 0 { continue }
+        a.tiles.push(Tile { id: parent, weight: weights[group], rest: counts[group], skip, group })
+    }
+    // Merge the eight possible aggregates into the sorted tile run.
+    if a.tiles.len() > start + skip {
+        let run = a.tiles.slice_mut(start, a.tiles.len())
+        run.sort_unstable_by(|x: Tile, y: Tile| -> std.Ordering {
+            if x.weight > y.weight { .Less } else if x.weight < y.weight { .Greater } else { x.id.raw.cmp(y.id.raw) }
+        })
+    }
     let end = a.tiles.len()
     if depth < 3 {
         for i in start..end {
@@ -55,10 +73,9 @@ fn append_level(mut a: Atlas, t: bdu.Tree, idx: Index, rows: Vec<bdu.NodeId>, pa
             let sub = children(t, tile.id)
             t.sort_ids(mut sub, if apparent { .Apparent } else { .Size }, .Desc, false)
             let first = a.tiles.len()
-            let last = append_level(mut a, t, idx, sub, tile.id, apparent, share - 1, depth + 1)
+            let last = append_level(mut a, t, idx, dominant, sub, tile.id, apparent, share - 1, depth + 1)
             a.tiles[i].start = first
             a.tiles[i].end = last
-            if first < last { a.tiles[i].group = a.tiles[first].group }
         }
     }
     end

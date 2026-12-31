@@ -1,0 +1,64 @@
+/// The visible tree is a flat preorder of node IDs. Insert just the immediate
+/// children, or remove the entire open branch with one overlapping copy.
+/// Flat views never need the depth vector.
+namespace artery
+
+fn depth(s: State, i: u64) -> u64 {
+    if s.depths.len() == 0 { 0u64 } else { s.depths[i].to_u64() }
+}
+
+fn expanded(s: State, i: u64) -> bool {
+    i + 1 < s.results.len() && depth(s, i + 1) > depth(s, i)
+}
+
+fn toggle_branch(mut s: State, i: u64) {
+    if s.tab != 0 || i >= s.results.len() { return }
+    let id = s.results[i]
+    if !s.tree.is_dir(id) { return }
+    let n = s.results.len()
+    let pos = i + 1
+    let level = depth(s, i)
+    if expanded(s, i) {
+        let end = pos
+        while end < n && depth(s, end) > level { end += 1 }
+        s.results.copy_within(pos, end, n - end)
+        s.depths.copy_within(pos, end, n - end)
+        s.results.truncate(n - (end - pos))
+        s.depths.truncate(n - (end - pos))
+        return
+    }
+    let entries = children(s.tree, id)
+    if entries.len() == 0 { return }
+    if s.by_name { s.tree.sort_ids(mut entries, .Name, .Asc, false) }
+    else { s.tree.sort_ids(mut entries, if s.apparent { .Apparent } else { .Size }, .Desc, false) }
+    if s.depths.len() == 0 { s.depths = Vec.filled<u32>(n, 0) }
+    let size = entries.len()
+    s.results.append_copy(entries)
+    s.depths.append_copy(Vec.filled<u32>(size, 0))
+    s.results.copy_within(pos + size, pos, n - pos)
+    s.depths.copy_within(pos + size, pos, n - pos)
+    for j in 0..size {
+        s.results[pos + j] = entries[j]
+        s.depths[pos + j] = (level + 1).to_u32()
+    }
+}
+
+fn branch_button(mut v: ui.View<Msg>, s: State, i: u64) {
+    let open = expanded(s, i)
+    let st = v.style(ui.Style { hover_bg: .Some(rgb(0x454b59)), radius: 4.0 })
+    v.row("disclosure", ui.Box {
+        w: .Fixed(18.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: st
+    }) { mut v =>
+        v.on_click(.Expand(i))
+        v.describe_click_label(if open { "Collapse folder" } else { "Expand folder" })
+        v.canvas("caret", ui.Size { w: 12.0, h: 12.0 }) { mut c, _time =>
+            if open {
+                line(mut c, 2.0, 4.0, 6.0, 8.0, 1.6, MUTED)
+                line(mut c, 6.0, 8.0, 10.0, 4.0, 1.6, MUTED)
+            } else {
+                line(mut c, 4.0, 2.0, 8.0, 6.0, 1.6, MUTED)
+                line(mut c, 8.0, 6.0, 4.0, 10.0, 1.6, MUTED)
+            }
+        }
+    }
+}

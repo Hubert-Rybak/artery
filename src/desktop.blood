@@ -1,0 +1,43 @@
+namespace artery
+
+/// Encode raw POSIX names before passing a URI to the desktop file manager.
+/// A comma or colon in a name must never become a dbus-send separator.
+fn file_uri(raw: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len + 7)
+    out.push_str("file://")
+    for b in raw {
+        if std.text.is_ascii_alnum(b) || b == 47 || b == 46 || b == 45 || b == 95 || b == 126 {
+            out.push_byte(b)
+        } else {
+            out.push_byte(37)
+            out.push_hex(b.to_u64(), 2, .Upper)
+        }
+    }
+    out.into_str_lossy()
+}
+
+/// ShowItems selects a file without executing it or asking a shell to
+/// interpret its name. Blood's ui.desktop has no Linux implementation yet.
+fn reveal(t: bdu.Tree, id: bdu.NodeId) -> bool needs { ui.desktop.Host, std.sys.Process } {
+    if std.os.target() is .Linux {
+        let path = std.bytes.Bytes.new()
+        t.push_path_into(id, mut path)
+        let uri = file_uri(path.view_of())
+        let cmd = std.sys.command("/usr/bin/dbus-send")
+        std.sys.arg(mut cmd, "--session")
+        std.sys.arg(mut cmd, "--print-reply")
+        std.sys.arg(mut cmd, "--reply-timeout=2000")
+        std.sys.arg(mut cmd, "--dest=org.freedesktop.FileManager1")
+        std.sys.arg(mut cmd, "/org/freedesktop/FileManager1")
+        std.sys.arg(mut cmd, "org.freedesktop.FileManager1.ShowItems")
+        std.sys.arg(mut cmd, "array:string:${uri}")
+        std.sys.arg(mut cmd, "string:")
+        return try {
+            let out = std.sys.run_batch([cmd], 1)?
+            out.len() == 1 && (out[0].status is .Code { code: 0u8 })
+        } catch { std.sys.IoError { .. } => false }
+    }
+    try { ui.desktop.reveal_file(t.path_of(id))?; true } catch {
+        ui.desktop.Error.Unsupported | ui.desktop.Error.InvalidUrl { .. } | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.Failed { .. } => false
+    }
+}

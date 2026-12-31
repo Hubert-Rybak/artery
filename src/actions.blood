@@ -2,13 +2,12 @@ namespace artery
 
 @derive(Eq)
 pub enum Msg {
-    Tick, Cancel, Scan, Copy, Browse, Edit(str), Visit(str), Accept,
-    Open(bdu.NodeId), Select(bdu.NodeId), Parent, Enclosing, Mode(u64),
-    Tab(u64), Search(str), Sort, Filter(u64), Group(u64), Clear, Page(u64)
+    Tick, Cancel, Scan, Reveal, Copy, Browse, Edit(str), Visit(str), Accept,
+    Expand(u64), Open(bdu.NodeId), Select(bdu.NodeId), Parent, Enclosing, Mode(u64),
+    Tab(u64), Search(str), Sort, Filter(u64), Group(u64), Bucket(u64), Clear, Scroll(f64)
 }
 
 pub const NONE: u64 = std.u64.MAX
-pub const PAGE: u64 = 64
 
 pub struct State {
     tree: bdu.Tree
@@ -21,11 +20,13 @@ pub struct State {
     tab: u64 = 0
     ext: u64 = NONE
     group: u64 = NONE
+    skip: u64 = NONE
     query: str = ""
     by_name: bool = false
     results: Vec<bdu.NodeId> = []
-    page: u64 = 0
-    revision: u64 = 0
+    depths: Vec<u32> = []
+    offset: f64 = 0.0
+    picker_offset: f64 = 0.0
 
     path: str
     home: str
@@ -38,6 +39,7 @@ pub struct State {
     draft: str = ""
     folders: Vec<str> = []
     copy: bool = false
+    reveal: bool = false
     status: str = ""
     files: u64 = 0
     dirs: u64 = 0
@@ -53,31 +55,51 @@ fn name(t: bdu.Tree, id: bdu.NodeId) -> str {
 }
 
 fn matches(s: State, id: bdu.NodeId) -> bool {
+    if s.skip != NONE {
+        return s.tree.bytes_of(id, s.apparent) > 0 && category(s.tree, s.idx, s.folder.dominant, id) == s.group
+    }
     if s.ext != NONE || s.group != NONE {
         if s.tree.is_dir(id) { return false }
         let k = s.idx.ext[id.raw.to_u64()].to_u64()
         if s.ext != NONE && s.ext != k { return false }
         if s.group != NONE && s.group != s.idx.colors[k] { return false }
     }
-    s.query.len == 0 || std.text.ascii_lower_str(s.tree.name_of(id)).contains(std.text.ascii_lower_str(s.query))
+    if s.query.len == 0 { return true }
+    let n = s.tree.nodes[id.raw.to_u64()]
+    let start = n.name_off.raw.to_u64()
+    let raw = s.tree.names.bytes.view_range(start, start + n.name_len.to_u64())
+    if raw.len < s.query.len { return false }
+    for i in 0..(raw.len - s.query.len + 1) {
+        if std.bytes.eq_ignore_ascii_case(raw, i, i + s.query.len, s.query) { return true }
+    }
+    false
 }
 
 fn refresh(mut s: State) {
-    s.page = 0
-    s.revision += 1
+    s.offset = 0.0
     s.results.clear()
+    s.depths.clear()
     if s.tab == 2 { return }
     if s.tab == 0 {
-        for id in s.folder.rows { if matches(s, id) { s.results.push(id) } }
+        let start = if s.skip == NONE { 0u64 } else { s.skip }
+        for i in start..s.folder.rows.len() {
+            let id = s.folder.rows[i]
+            if matches(s, id) { s.results.push(id) }
+        }
     } else {
+        // Rank once per folder/metric. Subsequent queries preserve the order.
+        if !s.folder.ranked {
+            s.tree.sort_ids(mut s.folder.files, if s.apparent { .Apparent } else { .Size }, .Desc, false)
+            s.folder.ranked = true
+        }
         for id in s.folder.files { if matches(s, id) { s.results.push(id) } }
     }
     if s.by_name { s.tree.sort_ids(mut s.results, .Name, .Asc, false) }
-    else if s.tab == 1 { s.tree.sort_ids(mut s.results, if s.apparent { .Apparent } else { .Size }, .Desc, false) }
 }
 
 fn reset_filter(mut s: State) {
     s.ext = NONE
+    s.skip = NONE
     s.group = NONE
     s.query = ""
     s.by_name = false
@@ -88,7 +110,7 @@ fn navigate(mut s: State, id: bdu.NodeId) {
     s.current = id
     s.selected = id
     s.folder = folder(s.tree, s.idx, id, s.apparent)
-    s.atlas = atlas(s.tree, s.idx, s.folder.rows, id, s.apparent)
+    s.atlas = atlas(s.tree, s.idx, s.folder, id, s.apparent)
     s.tab = 0
     reset_filter(mut s)
     refresh(mut s)
@@ -100,16 +122,24 @@ fn update(mut s: State, move msg: Msg, mut _cmd: ui.Cmds<Msg>) {
         return
     }
     if msg is .Tick { return }
-    s.status = ""
+    if !(msg is .Scroll(_)) { s.status = "" }
     match move msg {
         .Tick => {}
-        .Cancel => { s.picking = false; s.selected = s.current }
+        .Cancel => {
+            if s.picking { s.picking = false }
+            else if s.query.len > 0 || s.group != NONE || s.ext != NONE {
+                reset_filter(mut s)
+                refresh(mut s)
+            } else { s.selected = s.current }
+        }
         .Scan => { s.path = s.tree.root_path.clone(); s.pending = true }
         .Edit(path) => s.draft = move path
         .Visit(path) => { s.draft = move path; s.load_dir = true }
         .Accept => if s.draft.len > 0 { s.path = s.draft.clone(); s.picking = false; s.pending = true }
+        .Reveal => s.reveal = true
         .Copy => s.copy = true
         .Browse => s.browse = true
+        .Expand(i) => toggle_branch(mut s, i)
         .Open(id) => navigate(mut s, id)
         .Select(id) => s.selected = id
         .Parent => { let up = s.tree.nodes[s.current.raw.to_u64()].parent; navigate(mut s, up) }
@@ -117,6 +147,9 @@ fn update(mut s: State, move msg: Msg, mut _cmd: ui.Cmds<Msg>) {
             let item = s.selected
             let up = s.tree.nodes[item.raw.to_u64()].parent; navigate(mut s, up)
             s.selected = item
+            for i in 0..s.results.len() {
+                if s.results[i] == item { s.offset = i.to_f64(); break }
+            }
         }
         .Mode(i) => {
             if s.apparent != (i == 1) {
@@ -128,6 +161,15 @@ fn update(mut s: State, move msg: Msg, mut _cmd: ui.Cmds<Msg>) {
         .Search(q) => { s.query = move q; refresh(mut s) }
         .Sort => { s.by_name = !s.by_name; refresh(mut s) }
         .Filter(k) => { reset_filter(mut s); s.tab = 1; s.ext = k; refresh(mut s) }
+        .Bucket(i) => {
+            let tile = s.atlas.tiles[i]
+            if s.current != tile.id { navigate(mut s, tile.id) }
+            reset_filter(mut s)
+            s.tab = 0
+            s.group = tile.group
+            s.skip = tile.skip
+            refresh(mut s)
+        }
         .Group(g) => {
             let clear = s.group == g
             reset_filter(mut s)
@@ -135,7 +177,7 @@ fn update(mut s: State, move msg: Msg, mut _cmd: ui.Cmds<Msg>) {
             refresh(mut s)
         }
         .Clear => { reset_filter(mut s); s.tab = 0; refresh(mut s) }
-        .Page(p) => { s.page = p; s.revision += 1 }
+        .Scroll(p) => if s.picking { s.picker_offset = p } else { s.offset = p }
     }
 }
 
@@ -155,14 +197,14 @@ fn choose(mut s: State) needs { ui.desktop.Host } {
             s.draft = if s.tree.root_path.len > 0 { s.tree.path_of(s.current) } else { s.home.clone() }
             s.load_dir = true
         }
-        _ => s.status = "Could not open folder picker"
+        ui.desktop.Error.InvalidUrl { .. } | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.Failed { .. } => s.status = "Could not open folder picker"
     }
 }
 
 fn list_folders(mut s: State) needs { std.sys.Fs } {
     s.load_dir = false
     s.folders.clear()
-    s.revision += 1
+    s.picker_offset = 0.0
     try {
         let entries = std.sys.Fs.list(s.draft)?
         for ent in entries { if ent.kind is .Dir { s.folders.push(ent.name.clone()) } }

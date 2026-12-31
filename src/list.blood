@@ -21,17 +21,24 @@ fn table_row(mut v: ui.View<Msg>, s: State, i: u64, w: f32, mut hover: bdu.NodeI
     })
     let key = v.id_at("item", i)
     if !types && v.is_hovered(key) { hover = id }
+    let indent = if s.tab == 0 { std.f32.clamp(depth(s, i).to_f32() * 14.0, 0.0, if w > 310.0 { w - 310.0 } else { 0.0 }) } else { 0.0f32 }
     let g = v.open_row_at("item", i, ui.Box {
         h: .Fixed(44.0), align: .Center, pad: ui.Insets.xy(9.0, 0.0), gap: 7.0, style: row
     })
     if types { v.on_click(.Filter(k)) } else { v.on_click(.Open(id)); v.on_right_click(.Select(id)) }
+    if s.tab == 0 {
+        if indent >= 7.0 { v.spacer("indent", .Fixed(indent - 7.0), .Hug) }
+        let (a, b) = span(s.tree, id)
+        if b > a { branch_button(mut v, s, i) }
+        else { v.spacer("blank", .Fixed(18.0), .Hug) }
+    }
     if dir { folder_icon(mut v, CORAL) }
     else {
         v.row("bullet", ui.Box { w: .Fixed(18.0), justify: .Center, align: .Center }) { mut v =>
             block(mut v, "dot", 10.0, 10.0, 3.0, color)
         }
     }
-    let bar_w = w - 207.0
+    let bar_w = w - 207.0 - (if s.tab == 0 { 25.0 + indent } else { 0.0 })
     let title = fit(mut v, text, bar_w, 13.0, ui.FACE_MEDIUM)
     v.col("name", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
         label(mut v, title, 13.0, ui.FACE_MEDIUM, INK)
@@ -82,21 +89,18 @@ fn list_panel(mut v: ui.View<Msg>, s: State, width: f32, h: f32, mut hover: bdu.
         right(mut v, "share", "Share", 54.0, MUTED)
     }
     let count = if s.tab == 2 { s.folder.types.len() } else { s.results.len() }
-    let lo = s.page * PAGE
-    let end = if lo + PAGE > count { count } else { lo + PAGE }
-    let list = v.open_scroll("rows${s.revision}", ui.Box { h: .Fill })
+    let height = h - (if s.tab == 2 { 94.0 } else { 136.0 })
+    let range = visible(s.offset, count, height, 44.0)
+    let window = v.open_row("window", ui.Box { h: .Fixed(height) })
+    let rows = v.open_col("rows", ui.Box { h: .Fill })
     if count == 0 {
         label(mut v, if s.query.len > 0 { "No matches" } else { "No entries" }, 13.0, ui.FACE_REGULAR, MUTED)
     }
-    for i in lo..end { table_row(mut v, s, i, w, mut hover) }
-    v.end(move list)
-    if count > PAGE {
-        v.row("pages", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
-            label(mut v, "${lo + 1}–${end} of ${count}", 12.0, ui.FACE_MEDIUM, MUTED)
-            v.space()
-            if lo > 0 { small(mut v, "prev", "Previous", .Page(s.page - 1)) }
-            if end < count { small(mut v, "next", "Next", .Page(s.page + 1)) }
-        }
-    }
+    let row_w = if range.max == 0 { w } else { w - 12.0 }
+    for i in range.first..range.end { table_row(mut v, s, i, row_w, mut hover) }
+    v.end(move rows)
+    scrollbar(mut v, range)
+    v.end(move window)
+    scrolling(mut v, range, s.offset, 44.0)
     v.end(move g)
 }

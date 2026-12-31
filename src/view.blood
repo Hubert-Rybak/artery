@@ -45,7 +45,7 @@ fn footer(mut v: ui.View<Msg>, s: State, w: f32, hover: bdu.NodeId) {
         } else {
             if s.tree.is_dir(id) { folder_icon(mut v, MUTED) }
             else { block(mut v, "dot", 9.0, 9.0, 3.0, PALETTE[s.idx.colors[s.idx.ext[id.raw.to_u64()].to_u64()]]) }
-            let t = fit(mut v, bdu.human_sanitize_str(path), w - 455.0, 12.0, ui.FACE_MEDIUM)
+            let t = fit(mut v, bdu.human_sanitize_str(path), w - 495.0, 12.0, ui.FACE_MEDIUM)
             label(mut v, t, 12.0, ui.FACE_MEDIUM, MUTED)
             if id != s.current { label(mut v, human(s.tree.bytes_of(id, s.apparent)), 12.0, ui.FACE_SEMIBOLD, INK) }
         }
@@ -56,12 +56,16 @@ fn footer(mut v: ui.View<Msg>, s: State, w: f32, hover: bdu.NodeId) {
         if selected && s.tree.nodes[s.selected.raw.to_u64()].parent != s.current {
             small(mut v, "enclosing", "Show in folder", .Enclosing)
         }
-        if s.tree.root_path.len > 0 { small(mut v, "copy", "Copy path", .Copy) }
+        if s.tree.root_path.len > 0 {
+            small(mut v, "reveal", "Reveal", .Reveal)
+            small(mut v, "copy", "Copy path", .Copy)
+        }
     }
 }
 
 fn picker(mut v: ui.View<Msg>, s: State, width: f32) {
     let flavor = std.path.host_flavor()
+    let height = v.height() - (if s.status.len > 0 { 285.0 } else { 255.0 })
     v.col("picker", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets.xy(42.0, 20.0) }) { mut v =>
         v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
             brand(mut v)
@@ -81,10 +85,11 @@ fn picker(mut v: ui.View<Msg>, s: State, width: f32) {
         if s.status.len > 0 { label(mut v, s.status, 13.0, ui.FACE_MEDIUM, CORAL) }
         let panel = v.style(ui.Style { bg: .Some(rgb(PANEL)), radius: 10.0 })
         let row = v.style(ui.Style { hover_bg: .Some(rgb(HOVER)), radius: 6.0 })
-        v.scroll("dirs${s.revision}", ui.Box { h: .Fill, style: panel, pad: ui.Insets.all(12.0) }) { mut v =>
+        let range = visible(s.picker_offset, s.folders.len(), height, 38.0)
+        let window = v.open_row("window", ui.Box { h: .Fill, style: panel, pad: ui.Insets.all(12.0) })
+        v.col("dirs", ui.Box { h: .Fill }) { mut v =>
             if s.folders.len() == 0 { label(mut v, "No subfolders", 13.0, ui.FACE_MEDIUM, MUTED) }
-            for i in 0..s.folders.len() {
-                if i == 500 { label(mut v, "Showing 500 folders. Enter a path above to open another.", 13.0, ui.FACE_MEDIUM, MUTED); break }
+            for i in range.first..range.end {
                 let folder = s.folders[i]
                 v.row_ix(i, ui.Box { h: .Fixed(38.0), style: row, gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
                     v.on_click(.Visit(std.path.join_in(flavor, s.draft, folder)))
@@ -94,6 +99,9 @@ fn picker(mut v: ui.View<Msg>, s: State, width: f32) {
                 }
             }
         }
+        scrollbar(mut v, range)
+        v.end(move window)
+        scrolling(mut v, range, s.picker_offset, 38.0)
         v.key(.Enter, ui.Mods {}, .Accept)
     }
 }
@@ -101,7 +109,7 @@ fn picker(mut v: ui.View<Msg>, s: State, width: f32) {
 fn loading(mut v: ui.View<Msg>, s: State, w: f32) {
     v.col("loading", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: 18.0 }) { mut v =>
         ui.kit.spinner(mut v, "spinner", 32.0, rgb(CORAL))
-        let path = fit(mut v, "Scanning ${s.path}", w - 40.0, 20.0, ui.FACE_SEMIBOLD)
+        let path = fit(mut v, "${s.status} ${s.path}", w - 40.0, 20.0, ui.FACE_SEMIBOLD)
         label(mut v, path, 20.0, ui.FACE_SEMIBOLD, INK)
         label(mut v, "${s.files} files    ·    ${s.dirs} folders    ·    ${human(s.bytes)}", 14.0, ui.FACE_MEDIUM, MUTED)
         chip(mut v, "stop", "Stop scan", .Cancel, false)
@@ -129,7 +137,7 @@ fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
         map_panel(mut v, s, w - left - 22.0, body, mut hover)
         v.end(move main)
         footer(mut v, s, w, hover)
-        v.key(.F { n: 5 }, ui.Mods {}, .Scan)
+        if s.tree.root_path.len > 0 { v.key(.F { n: 5 }, ui.Mods {}, .Scan) }
         v.key(.Char { ch: 'o' }, ui.Mods { ctrl: true }, .Browse)
         v.key(.Char { ch: 'o' }, ui.Mods { cmd: true }, .Browse)
         v.key(.Up, ui.Mods { opt: true }, .Parent)

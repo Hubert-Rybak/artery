@@ -50,7 +50,7 @@ fn block(mut v: ui.View<Msg>, key: str, w: f32, h: f32, radius: f32, color: u32)
 fn chip(mut v: ui.View<Msg>, key: str, text: str, move msg: Msg, primary: bool) {
     let st = v.style(ui.Style {
         font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), radius: 8.0,
-        pad: ui.Insets.xy(14.0, 0.0),
+        pad: ui.Insets.xy(14.0, 8.0),
         color: .Some(rgb(if primary { BG } else { INK })),
         bg: .Some(rgb(if primary { CORAL } else { HOVER })),
         hover_bg: .Some(rgb(if primary { 0xff9289u32 } else { 0x393e4bu32 }))

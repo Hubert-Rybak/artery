@@ -12,6 +12,34 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs { ui
     r.next(mut s, shell, draw, update) && r.open_error_count() == 0
 }
 
+/// Keep the last complete snapshot until the replacement is ready. This
+/// makes cancelling and failing a rescan safe even while indexing.
+struct Snapshot {
+    tree: bdu.Tree
+    idx: Index
+    folder: Folder
+    atlas: Atlas
+    elapsed: u64
+}
+
+fn build_snapshot(path: str, apparent: bool, opts: bdu.ScanOpts, start: u64,
+    plan: walk.FdPlan, prog: bdu.SlowProgress, ready: std.sync.WaitFlag
+) -> Option<Snapshot> needs { std.os.Libc, std.tasks.Tasks, walk.DarwinBulkSys } {
+    defer ready.notify_all()
+    let done = std.sync.WaitFlag.new()
+    let (tree, scanner) = bdu.run_tree_scan_bg<bdu.NoOpenHook>(path, opts, start, plan, prog, bdu.NoOpenHook {}, done)
+    std.sync.WaitFlag.close(move done)
+    if prog.is_cancelled() || !scanner.done || !tree.is_dir(bdu.ROOT_ID)
+        || tree.nodes[0].flags.has(bdu.FLAG_READ_ERR) || !(tree.nodes[0].flags.exclude() is .None) {
+        return .None
+    }
+    let idx = index_tree(tree)
+    if prog.is_cancelled() { return .None }
+    let f = folder(tree, idx, bdu.ROOT_ID, apparent)
+    let map = atlas(tree, idx, f, bdu.ROOT_ID, apparent)
+    .Some(Snapshot { tree, idx, folder: f, atlas: map, elapsed: (std.perf.now_ns() - start) / 1_000_000 })
+}
+
 fn scan(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs { ui.WindowHost, std.os.Libc, std.tasks.Tasks, walk.DarwinBulkSys } {
     s.pending = false
     s.busy = true
@@ -26,9 +54,11 @@ fn scan(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs { ui
     let prog = bdu.SlowProgress.new(plan.workers, start, bdu.SLOW_SCAN_INTERVAL_NS, true)
     let done = std.sync.WaitFlag.new()
     let live = true
-    let (tree, scanner) = scope {
-        let job = fork { bdu.run_tree_scan_bg<bdu.NoOpenHook>(path, opts, start, plan, prog, bdu.NoOpenHook {}, done) }
-        while !prog.is_finished() && !s.cancel {
+    let apparent = s.apparent
+    let result = scope {
+        let job = fork { build_snapshot(path, apparent, opts, start, plan, prog, done) }
+        while !done.is_set() && !s.cancel {
+            if prog.is_finished() { s.status = "Indexing" }
             let (files, dirs, bytes) = prog.live()
             s.files = files
             s.dirs = dirs
@@ -43,15 +73,22 @@ fn scan(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs { ui
     bdu.SlowProgress.close(move prog)
     s.busy = false
     s.status = if s.cancel { "Scan stopped" } else { "" }
-    if !s.cancel {
-        if !tree.is_dir(bdu.ROOT_ID) || tree.nodes[0].flags.has(bdu.FLAG_READ_ERR) || tree.excluded_count > 0 && tree.nodes.len() == 1 {
-            s.status = "Cannot scan this folder. Check the path and permissions."
-        } else {
+    if !s.cancel && live {
+        if move result is .Some(snapshot) {
+            let Snapshot { tree, idx, folder, atlas, elapsed } = move snapshot
             s.tree = move tree
-            s.idx = index_tree(s.tree)
-            navigate(mut s, bdu.ROOT_ID)
+            s.idx = move idx
+            s.folder = move folder
+            s.atlas = move atlas
+            s.current = bdu.ROOT_ID
+            s.selected = bdu.ROOT_ID
+            s.tab = 0
+            reset_filter(mut s)
+            refresh(mut s)
+            s.elapsed = elapsed
+        } else {
+            s.status = "Cannot scan this folder. Check the path and permissions."
         }
-        s.elapsed = scanner.elapsed_ms
     }
     s.files = s.tree.file_count
     s.dirs = s.tree.dir_count
@@ -62,7 +99,9 @@ fn scan(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs { ui
 
 pub fn main() -> u8 {
     provide {
-        std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.os.FdAtSys, std.os.Libc, walk.DarwinBulkSys,
+        std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess,
+        ui.desktop.DesktopSys, ui.desktop.Host.Live,
+        std.os.FdAtSys, std.os.Libc, walk.DarwinBulkSys,
         std.tasks.Tasks = std.tasks.PoolTasks, ui.WindowHost
     } {
         let args = std.os.args()
@@ -75,15 +114,27 @@ pub fn main() -> u8 {
         while turn(mut r, mut s) {
             if s.browse { choose(mut s); r.invalidate_all() }
             if s.load_dir { list_folders(mut s); r.invalidate_all() }
-            if s.copy {
-                s.copy = false
-                let text = s.tree.path_of(s.selected)
-                let ok = false
-                let _ = r.with_window(ui.app.MAIN) { mut win => ok = win.clipboard_write(text) }
-                s.status = if ok { "Path copied" } else { "Clipboard unavailable" }
+            if s.reveal {
+                s.reveal = false
+                if !reveal(s.tree, s.selected) { s.status = "File manager unavailable. Use Copy path." }
                 r.invalidate_all()
             }
-            if s.pending && !scan(mut r, mut s) { break }
+            if s.copy {
+                s.copy = false
+                let path = std.bytes.Bytes.new()
+                s.tree.push_path_into(s.selected, mut path)
+                let text = path.to_str() ?? ""
+                let ok = false
+                if text.len > 0 {
+                    let _ = r.with_window(ui.app.MAIN) { mut win => ok = win.clipboard_write(text) }
+                }
+                s.status = if ok { "Path copied" } else if text.len == 0 { "Path is not valid UTF-8" } else { "Clipboard unavailable" }
+                r.invalidate_all()
+            }
+            if s.pending {
+                s.path = std.path.anchor_in(std.path.host_flavor(), cwd, s.path)
+                if !scan(mut r, mut s) { break }
+            }
         }
         if r.open_error_count() > 0 { 2u8 } else { 0u8 }
     }

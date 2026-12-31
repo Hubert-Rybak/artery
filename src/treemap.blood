@@ -34,7 +34,7 @@ fn tile_view(mut v: ui.View<Msg>, s: State, i: u64, w: f32, h: f32, mut hover: b
     let pad = if nested { 5.0f32 } else if w > 100.0 && h > 56.0 { 10.0f32 } else { 4.0f32 }
     let color = rgb(PALETTE[x.group])
     let shade = (i % 5).to_f32() * 0.036
-    let dim = !dir && !matches(s, id)
+    let dim = if x.rest > 0 { s.group != NONE && s.group != x.group } else { !dir && !matches(s, id) }
     let top = if nested { rgb(0x282d37) } else { ui.Color.mix_srgb(color, rgb(INK), 0.08 + shade) }
     let bottom = if nested { rgb(0x21252e) } else { ui.Color.mix_srgb(color, rgb(BG), 0.06 + shade) }
     let st = v.style(ui.Style {
@@ -51,10 +51,10 @@ fn tile_view(mut v: ui.View<Msg>, s: State, i: u64, w: f32, h: f32, mut hover: b
     let g = v.open_col_at("tile", i, ui.Box {
         w: .Fixed(w), h: .Fixed(h), pad: ui.Insets.all(pad), style: st, gap: 3.0
     })
-    v.on_click(.Open(id))
-    v.on_right_click(.Select(id))
-    let text = if x.rest > 0 { "+${x.rest} items" } else { name(s.tree, id) }
-    let bytes = human(x.weight.to_u64())
+    if x.rest > 0 { v.on_click(.Bucket(i)) }
+    else { v.on_click(.Open(id)); v.on_right_click(.Select(id)) }
+    let text = if x.rest > 0 { "${GROUPS[x.group]} · ${x.rest} items" } else { name(s.tree, id) }
+    let bytes = human(if x.weight >= std.u64.MAX.to_f64() { std.u64.MAX } else { x.weight.to_u64() })
     v.describe_click_label("${text}  ${bytes}")
     if nested {
         let show_size = w > 168.0

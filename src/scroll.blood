@@ -1,0 +1,51 @@
+/// Fixed-height virtual window shared by the results and folder picker.
+/// Retain the fractional offset for trackpads and emit only visible rows.
+namespace artery
+
+@derive(Copy)
+struct Range {
+    first: u64
+    end: u64
+    max: u64
+    height: f32
+}
+
+fn visible(offset: f64, count: u64, height: f32, row: f32) -> Range {
+    let n = if height < row { 1u64 } else { (height / row).to_u64() }
+    let max = if count > n { count - n } else { 0u64 }
+    let first = if offset >= max.to_f64() { max } else if offset <= 0.0 { 0u64 } else { offset.to_u64() }
+    Range { first, end: if n > count { count } else { first + n }, max, height }
+}
+
+fn scrollbar(mut v: ui.View<Msg>, r: Range) {
+    if r.max == 0 { return }
+    let thumb = std.f32.clamp(r.height * (r.end - r.first).to_f32() / (r.max + r.end - r.first).to_f32(), 24.0, r.height)
+    let top = (r.height - thumb) * r.first.to_f32() / r.max.to_f32()
+    v.col("scrollbar", ui.Box { w: .Fixed(12.0), h: .Fixed(r.height), align: .Center }) { mut v =>
+        v.spacer("before", .Fixed(1.0), .Fixed(top))
+        block(mut v, "thumb", 5.0, thumb, 2.5, 0x585f70)
+    }
+    v.on_drag(|e| {
+        let fraction = ui.clamp01((e.ratio_y() * r.height - thumb * 0.5) / (r.height - thumb))
+        .Some(Msg.Scroll(fraction.to_f64() * r.max.to_f64()))
+    })
+}
+
+fn scrolling(mut v: ui.View<Msg>, r: Range, offset: f64, row: f32) {
+    if r.max == 0 { return }
+    let base = if offset > r.max.to_f64() { r.max.to_f64() } else { offset }
+    v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
+        match e.kind {
+            .Wheel { dy, precise, .. } => {
+                let delta = if precise { dy.to_f64() / row.to_f64() } else if dy > 0.0 { 3.0f64 } else if dy < 0.0 { -3.0f64 } else { 0.0f64 }
+                .Send(.Scroll(std.f64.clamp(base + delta, 0.0, r.max.to_f64())))
+            }
+            _ => .Pass
+        }
+    }
+    let step = (r.end - r.first).to_f64()
+    v.key(.PageDown, ui.Mods {}, .Scroll(std.f64.clamp(base + step, 0.0, r.max.to_f64())))
+    v.key(.PageUp, ui.Mods {}, .Scroll(std.f64.clamp(base - step, 0.0, r.max.to_f64())))
+    v.key(.Home, ui.Mods {}, .Scroll(0.0))
+    v.key(.End, ui.Mods {}, .Scroll(r.max.to_f64()))
+}

@@ -1,0 +1,172 @@
+namespace artery
+
+test "suffixes use the final dot and fold ASCII without damaging UTF-8" {
+    assert suffix("recording.MP4") == "mp4"
+    assert suffix(".config") == ""
+    assert suffix("file.") == ""
+    assert suffix("archive.tar.gz") == "gz"
+    assert suffix("żółć.ŻÓŁĆ") == "ŻÓŁĆ"
+    assert suffix(".theme.JSON") == "json"
+    assert family("blood") == 5
+    assert family("mp4") == 0
+    assert family("") == 7
+}
+
+test "virtual ranges stay within the file list when resized or filtered" {
+    let a = visible(9999999.0, 1000000, 440.0, 44.0)
+    assert a.first == 999990 && a.end == 1000000
+    let b = visible(91.0, 3, 440.0, 44.0)
+    assert b.first == 0 && b.end == 3 && b.max == 0
+    assert visible(0.0, 0, 0.0, 44.0).end == 0
+    assert visible(-1.0, 42, 44.0, 44.0).first == 0
+}
+
+test "weighted cuts keep both sides nonempty" (seed: u64) {
+    let a = Atlas {}
+    for i in 0..(2 + seed % 50) {
+        a.tiles.push(Tile { id: bdu.ROOT_ID, group: 0, weight: (1 + i * i).to_f64() })
+    }
+    for n in 2..(a.tiles.len() + 1) {
+        let (mid, fraction) = partition(a, 0, n)
+        assert mid > 0 && mid < n
+        assert fraction > 0.0 && fraction < 1.0
+        let left = 0.0f64
+        let sum = 0.0f64
+        for i in 0..n {
+            if i < mid { left += a.tiles[i].weight }
+            sum += a.tiles[i].weight
+        }
+        assert fraction == (left / sum).to_f32()
+    }
+}
+
+fn action(mut s: State, move m: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, move m, mut cmds)
+}
+
+fn read_fixture(root: str) -> State needs { std.tasks.Tasks, std.os.Libc, walk.DarwinBulkSys } {
+    let (tree, _) = bdu.scan_tree_bytes_with_progress(root, bdu.ScanOpts.default())
+    let idx = index_tree(tree)
+    let s = State { tree, idx, path: root.clone(), home: root.clone(), pending: false, apparent: true }
+    navigate(mut s, bdu.ROOT_ID)
+    s
+}
+
+test "nested disk scan links file types, filters, map, and navigation" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all(tmp.join("shots")?)?
+        std.sys.write_text(tmp.join("shots/film.MOV")?, "1234567890")?
+        std.sys.write_text(tmp.join("shots/take.mov")?, "1234")?
+        std.sys.write_text(tmp.join(".hidden")?, "x")?
+        std.sys.write_text(tmp.join("notes.txt")?, "123")?
+        let s = read_fixture(tmp.path())
+        assert s.tree.file_count == 4 && s.tree.error_count == 0
+        assert s.folder.folders == 1 && s.folder.files.len() == 4
+        assert s.folder.rows.len() == 3 && s.folder.types.len() == 3
+        assert s.folder.palette[0] == 14 && s.folder.palette[3] == 3
+        assert s.folder.types[0].bytes == 14 && s.folder.types[0].count == 2
+        let shots = s.folder.rows[0]
+        assert s.tree.name_of(shots) == "shots"
+        assert s.atlas.tiles[0].group == 0 && s.atlas.tiles[0].end > s.atlas.tiles[0].start
+        let key = s.folder.types[0].key
+        action(mut s, .Filter(key))
+        assert s.results.len() == 2 && s.tree.name_of(s.results[0]) == "film.MOV"
+        action(mut s, .Tab(1))
+        action(mut s, .Search("TaKE"))
+        assert s.results.len() == 1
+        let film = s.results[0]
+        action(mut s, .Open(film))
+        assert s.selected == film && s.current == bdu.ROOT_ID
+        action(mut s, .Enclosing)
+        assert s.selected == film && s.current == shots
+        action(mut s, .Parent)
+        assert s.current == bdu.ROOT_ID && s.results.len() == 3
+        action(mut s, .Mode(0))
+        assert !s.apparent && s.folder.files.len() == 4
+    }
+}
+
+test "empty directory and cancelled scan leave a valid view" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = read_fixture(tmp.path())
+        assert s.atlas.end == 0 && s.folder.types.len() == 0
+        s.busy = true
+        action(mut s, .Scan)
+        assert !s.pending
+        action(mut s, .Cancel)
+        assert s.cancel && s.tree.root_path == tmp.path()
+    }
+}
+
+test "wide folders preserve every byte across aggregate tiles" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        for i in 0..120u64 {
+            let ext = if i % 2 == 0 { "zip" } else { "jpg" }
+            std.sys.write_text(tmp.join("file${i}.${ext}")?, "12345")?
+        }
+        let s = read_fixture(tmp.path())
+        let sum = 0.0f64
+        let groups = 0u64
+        for i in 0..s.atlas.end {
+            let x = s.atlas.tiles[i]
+            sum += x.weight
+            if x.rest > 0 {
+                groups += 1
+                action(mut s, .Bucket(i))
+                assert s.results.len() == x.rest
+            }
+        }
+        assert groups == 2 && sum == 600.0
+    }
+}
+
+@target(os: "linux", os: "macos")
+test "hard links count once and a symlink loop is not traversed" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let a = tmp.join("a")?
+        std.sys.Fs.write(a, Vec.filled<u8>(32768, 42u8))?
+        std.os.link_bytes(a, tmp.join("b")?)?
+        std.os.symlink(tmp.path(), tmp.join("loop")?)?
+        let s = read_fixture(tmp.path())
+        assert s.tree.file_count == 2 && s.tree.symlink_count == 1
+        assert s.tree.dir_count == 1
+        assert s.tree.nodes[0].asize >= 32768 && s.tree.nodes[0].asize < 65536
+    }
+}
+
+test "file manager URIs escape delimiters, Unicode and literal percent" {
+    assert file_uri("/a b/x,y:z%#?") == "file:///a%20b/x%2Cy%3Az%25%23%3F"
+    assert file_uri("/ż") == "file:///%C5%BC"
+}
+
+test "expanding branches preserves unrelated rows and collapses all descendants" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.FdAtSys, std.os.Libc,
+        walk.DarwinBulkSys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all(tmp.join("a/b")?)?
+        std.sys.write_text(tmp.join("a/b/child")?, "123456")?
+        std.sys.write_text(tmp.join("next")?, "x")?
+        let s = read_fixture(tmp.path())
+        let last = s.results[1]
+        action(mut s, .Expand(0))
+        action(mut s, .Expand(1))
+        assert expanded(s, 0) && expanded(s, 1)
+        assert s.results.len() == 4 && depth(s, 2) == 2 && s.results[3] == last
+        action(mut s, .Expand(0))
+        assert !expanded(s, 0) && s.results.len() == 2 && s.results[1] == last
+    }
+}

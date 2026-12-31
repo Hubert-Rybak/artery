@@ -75,7 +75,21 @@ pub struct Folder {
     files: Vec<bdu.NodeId> = []
     types: Vec<TypeTotal> = []
     folders: u64 = 0
+    dominant: Vec<u8> = []
+    ranked: bool = false
     palette: [u64; 8] = [0u64; 8]
+}
+
+struct Frame {
+    id: bdu.NodeId
+    next: u64
+    end: u64
+    weights: [u64; 8] = [0u64; 8]
+}
+
+fn frame(t: bdu.Tree, id: bdu.NodeId) -> Frame {
+    let (next, end) = span(t, id)
+    Frame { id, next, end }
 }
 
 /// Only the active subtree has a flat file list. Traversal uses an explicit
@@ -85,21 +99,37 @@ pub fn folder(t: bdu.Tree, idx: Index, root: bdu.NodeId, apparent: bool) -> Fold
     t.sort_ids(mut f.rows, if apparent { .Apparent } else { .Size }, .Desc, false)
     let totals: Vec<TypeTotal> = Vec.with_capacity(idx.labels.len())
     for i in 0..idx.labels.len() { totals.push(TypeTotal { key: i }) }
-    let stack: Vec<bdu.NodeId> = [root]
-    while stack.len() > 0 {
-        let dir = stack.pop() ?? root
-        let (lo, hi) = span(t, dir)
-        for i in lo..hi {
-            let id = t.children[i]
-            if t.is_dir(id) { stack.push(id); f.folders += 1; continue }
-            f.files.push(id)
-            let key = idx.ext[id.raw.to_u64()].to_u64()
-            let size = t.bytes_of(id, apparent)
-            totals[key].bytes = totals[key].bytes.saturating_add(size)
-            totals[key].count += 1
-            let group = idx.colors[key]
-            f.palette[group] = f.palette[group].saturating_add(size)
+    // Keep eight counters per active ancestor, then retain just a byte per
+    // directory. The same pass computes both the legend and folder colors.
+    f.dominant = Vec.filled<u8>(t.dirs.len(), 7u8)
+    let stack: Vec<Frame> = []
+    let cur = frame(t, root)
+    loop {
+        if cur.next == cur.end {
+            let best = 7u64
+            for k in 0..8u64 { if cur.weights[k] > cur.weights[best] { best = k } }
+            f.dominant[t.nodes[cur.id.raw.to_u64()].aux.to_u64()] = best.to_u8()
+            if stack.len() == 0 { f.palette = cur.weights; break }
+            let parent = stack.pop() ?? frame(t, root)
+            for k in 0..8u64 { parent.weights[k] = parent.weights[k].saturating_add(cur.weights[k]) }
+            cur = move parent
+            continue
         }
+        let id = t.children[cur.next]
+        cur.next += 1
+        if t.is_dir(id) {
+            stack.push(move cur)
+            cur = frame(t, id)
+            f.folders += 1
+            continue
+        }
+        f.files.push(id)
+        let key = idx.ext[id.raw.to_u64()].to_u64()
+        let size = t.bytes_of(id, apparent)
+        totals[key].bytes = totals[key].bytes.saturating_add(size)
+        totals[key].count += 1
+        let group = idx.colors[key]
+        cur.weights[group] = cur.weights[group].saturating_add(size)
     }
     for row in totals { if row.count > 0 { f.types.push(row) } }
     f.types.sort_unstable_by(|a: TypeTotal, b: TypeTotal| -> std.Ordering {
