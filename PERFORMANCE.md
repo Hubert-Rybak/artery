@@ -4,7 +4,7 @@ The [Blood benchmark](src/bench.blood) measures the same tree walk, extension in
 
 ## Run it on a folder
 
-With [Blood and the build prerequisites](README.md#build-and-run) installed, run these commands from the checkout.
+With [Blood and the build prerequisites](BUILDING.md#prerequisites) installed, run these commands from the checkout.
 
 ```sh
 blood pkg fetch
@@ -23,7 +23,7 @@ The executable prints counts, allocated and logical bytes, and three durations i
 
 ## Warm filesystem measurements
 
-These are local measurements of the 0.1.0 release source on Debian 13 x86-64, overlayfs, an AMD EPYC 9V74 with a four-CPU quota, Blood 0.0.28 and Clang 19.1.7. The benchmark used Blood’s standard release settings. Times are milliseconds. Individual columns show independent medians, so their sum can differ from the median total.
+These are local measurements of [the original benchmark build](https://github.com/Hubert-Rybak/artery/tree/7cece4e) on Debian 13 x86-64, overlayfs, an AMD EPYC 9V74 with a four-CPU quota, Blood 0.0.28 and Clang 19.1.7. The benchmark used Blood’s standard release settings. Times are milliseconds. Individual columns show independent medians, so their sum can differ from the median total.
 
 | Layout | Walk | Index | Map | Total | Fastest to slowest |
 | --- | ---: | ---: | ---: | ---: | ---: |

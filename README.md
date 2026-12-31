@@ -4,7 +4,8 @@
 <h1 align="center">Artery</h1>
 <p align="center"><strong>Following paths through your filesystem</strong></p>
 <p align="center">
-  <a href="#build-and-run">Build and run</a> ·
+  <a href="#download">Download</a> ·
+  <a href="https://github.com/Hubert-Rybak/artery/releases/latest">Release notes</a> ·
   <a href="#explore-a-scan">Explore a scan</a> ·
   <a href="#how-artery-counts-space">Disk accounting</a> ·
   <a href="PERFORMANCE.md">Benchmarks</a> ·
@@ -15,65 +16,26 @@ Artery is a read-only desktop disk usage analyzer written in [Blood](https://git
 
 Inspired by [WinDirStat](https://windirstat.net/) and [TreeSize](https://www.jam-software.com/treesize), Artery uses Blood’s native **ui.kit** controls and a GPU-rendered treemap. Scanning stays local. Artery reads filesystem metadata and leaves file contents alone.
 
+## Download
+
+Choose your platform below. Each download contains the desktop app. No compiler or Blood SDK is required.
+
+| Platform | Download | Open Artery |
+| --- | --- | --- |
+| **Windows 10 or 11** · x64 | [Installer](https://github.com/Hubert-Rybak/artery/releases/latest/download/Artery-Windows-x64-Setup.exe) · [Portable ZIP](https://github.com/Hubert-Rybak/artery/releases/latest/download/Artery-Windows-x64.zip) | Run setup, or extract the ZIP and open `Artery.exe`. |
+| **macOS 15+** · Apple Silicon | [App ZIP](https://github.com/Hubert-Rybak/artery/releases/latest/download/Artery-macOS-arm64.zip) | Unzip and drag `Artery.app` into Applications. |
+| **Linux** · x64 | [Debian / Ubuntu](https://github.com/Hubert-Rybak/artery/releases/latest/download/Artery-Linux-x64.deb) · [Portable archive](https://github.com/Hubert-Rybak/artery/releases/latest/download/Artery-Linux-x64.tar.gz) | Install the package or extract and run `./artery`. |
+| **Linux** · ARM64 | [Debian / Ubuntu](https://github.com/Hubert-Rybak/artery/releases/latest/download/Artery-Linux-arm64.deb) · [Portable archive](https://github.com/Hubert-Rybak/artery/releases/latest/download/Artery-Linux-arm64.tar.gz) | Install the package or extract and run `./artery`. |
+
+Windows requires Direct3D 12. The Windows installer and app are unsigned. The Mac app has an ad hoc signature and is not notarized. Your OS may display a security warning. Linux requires glibc 2.38+, X11 or Wayland, and a Vulkan driver.
+
+[All releases](https://github.com/Hubert-Rybak/artery/releases) · [SHA-256 checksums](https://github.com/Hubert-Rybak/artery/releases/latest/download/SHA256SUMS.txt) · [GitHub Actions builds](https://github.com/Hubert-Rybak/artery/actions/workflows/release.yml)
+
 ![Artery with an expanded Video folder, a ranked file list and a treemap of a sample media library](assets/artery.png)
 
 *The Linux desktop app in Logical mode. The [sample library](scripts/sample.py) uses sparse files to demonstrate large sizes.*
 
 In a [warm Linux benchmark](PERFORMANCE.md), Artery scanned one million files, indexed their extensions and prepared the first treemap in a median **724 ms**. Actual times depend on the drive, filesystem and cache state.
-
-## Build and run
-
-Install [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and Git. Keep the compiler’s `std-store` alongside the executable. The first dependency fetch needs network access. From a source archive, start in the extracted folder. To clone the repository instead, run the following.
-
-```sh
-git clone https://github.com/Hubert-Rybak/artery.git
-cd artery
-blood --version
-```
-
-### Linux
-
-Tested on Debian 13 x86-64 with Clang 19, X11 and Mesa Vulkan. Blood also supplies a Wayland backend. Install a Vulkan driver for your GPU or use Mesa’s software renderer.
-
-```sh
-sudo apt install clang-19 lld-19 curl unzip patchelf mesa-vulkan-drivers \
-  libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev \
-  libfreetype-dev libharfbuzz-dev libfontconfig-dev
-./scripts/build-linux.sh
-./build/artery "$HOME"
-```
-
-The [build script](scripts/build-linux.sh) downloads and verifies wgpu-native v29.0.1.1 for x86-64 or ARM64, then builds a release binary. Keep `libwgpu_native.so` beside `artery` when moving it. Set `CC` to select a newer Clang. Blood defaults to x86-64-v3 on x86-64. Set `BLOOD_CPU=generic` before building to support older processors.
-
-Linux uses a built-in folder browser. Paste a path and choose **Go** to browse it, or **Scan folder** to start immediately. **Reveal** uses `/usr/bin/dbus-send` and the desktop’s `org.freedesktop.FileManager1` service.
-
-#### Linux packages
-
-After building, run [`./scripts/package-linux.sh`](scripts/package-linux.sh) for a portable archive in `build/`. With `dpkg-deb` installed, the same command creates a Debian package with the [desktop launcher](packaging/artery.desktop) and [icon](assets/artery.svg). The script reads third-party notices from the Blood SDK. Set `BLOOD_SDK` to the extracted SDK directory if your installation keeps them elsewhere.
-
-To run a portable build, unpack the archive and launch `./artery` inside the extracted directory. To install the x86-64 Debian package, run `sudo apt install ./artery_0.1.0_amd64.deb` from the directory containing the package.
-
-### macOS
-
-Targeted at Apple Silicon, macOS 15+ and Xcode Command Line Tools 16.3+. The macOS build has not been run on hardware yet.
-
-```sh
-blood pkg fetch
-blood build --release --frozen -o artery
-./artery "$HOME"
-```
-
-### Windows
-
-Blood’s Windows backend is experimental. Use x64 Windows 10 or 11, Visual Studio Build Tools with Desktop development with C++, a Windows SDK, Clang 19+ and LLD. See the [Blood Windows guide](https://github.com/anomalyco/blood/blob/v0.0.28/docs/windows-bootstrap.md). Run in a Developer PowerShell with the x64 tools active.
-
-```powershell
-blood pkg fetch
-blood build --release --frozen -o artery.exe
-.\artery.exe "$HOME"
-```
-
-Artery targets Win32, Direct3D 12 and DirectWrite through Blood. Windows execution still needs verification.
 
 ## Explore a scan
 
@@ -112,19 +74,8 @@ The [virtual list](src/scroll.blood) draws just the visible rows. [Treemap layou
 
 ## Contributing
 
-Bug reports and focused changes are welcome. Include the OS, Blood version, size mode, and a small reproduction. Replace private paths with synthetic names before sharing screenshots or logs.
-
-```sh
-blood pkg fetch
-blood check --frozen
-blood lint src/
-blood test --engine native
-```
-
-The tests cover real temporary trees, links, zero-sized entries, grouped tiles, sort and search behavior, tree expansion, and scroll bounds. For UI changes, exercise a small window, an empty directory and a directory with many entries. Keep `package.lock` with changes to the dependency graph.
-
-To recreate the screenshot, run `python3 scripts/sample.py ./Workspace` on a filesystem that supports sparse files. Start Artery on `./Workspace`, choose **Logical** and expand **Video**. The script requires a new directory. Its 36 files have about 38 GiB of apparent size.
+See the [contributor guide](BUILDING.md) to build the desktop app, run tests or make a release. Bug reports are welcome. Include the Artery version, operating system, size mode and a small reproduction. Replace private paths with synthetic names before sharing screenshots or logs.
 
 ## Credits and licensing
 
-Blood, its UI toolkit and bdu are distributed under the [Blood project’s MIT license](vendor/bdu/LICENSE). Linux rendering uses [wgpu-native](https://github.com/gfx-rs/wgpu-native) under [MIT](packaging/wgpu-native/LICENSE.MIT) or [Apache 2.0](packaging/wgpu-native/LICENSE.APACHE). Artery’s own source has no project license selected yet.
+Blood, its UI toolkit and bdu are distributed under the [Blood project’s MIT license](vendor/bdu/LICENSE). Linux rendering uses [wgpu-native](https://github.com/gfx-rs/wgpu-native) under [MIT](packaging/wgpu-native/LICENSE.MIT) or [Apache 2.0](packaging/wgpu-native/LICENSE.APACHE). The Windows packages include the [Microsoft Visual C++ runtime](packaging/VC-runtime.txt). Artery’s own source has no project license selected yet.
