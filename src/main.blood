@@ -51,10 +51,7 @@ fn scan(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs { ui
     opts.exclude_kernfs = true
     let plan = walk.compute_fd_plan_reserved(0, 32)
     let start = std.perf.now_ns()
-    let prog = bdu.SlowProgress.new(plan.workers, start, bdu.SLOW_SCAN_INTERVAL_NS, true)
-    prog.restart(start)
-    prog.cfg.preview = true
-    prog.cfg.apparent = s.apparent
+    let prog = scan_progress(plan, start, s.apparent)
     let done = std.sync.WaitFlag.new()
     let live = true
     let apparent = s.apparent

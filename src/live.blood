@@ -12,6 +12,14 @@ struct Live {
 
 fn scanning(s: State) -> bool { s.pending || s.busy }
 
+pub fn scan_progress(plan: walk.FdPlan, start: u64, apparent: bool) -> bdu.SlowProgress {
+    let prog = bdu.SlowProgress.new(plan.workers, start, bdu.SLOW_SCAN_INTERVAL_NS, true)
+    prog.restart(start)
+    prog.cfg.preview = true
+    prog.cfg.apparent = apparent
+    prog
+}
+
 fn live_atlas(p: bdu.Preview) -> Atlas {
     let a = Atlas {}
     let used = 0u64

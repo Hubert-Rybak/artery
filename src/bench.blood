@@ -11,8 +11,13 @@ pub fn main() -> u8 {
         let opts = bdu.ScanOpts.default()
         opts.one_file_system = true
         opts.exclude_kernfs = true
+        let plan = walk.compute_fd_plan_reserved(0, 32)
         let start = std.perf.now_ns()
-        let (tree, scan) = bdu.scan_tree_bytes_with_progress(root, move opts)
+        let prog = artery.scan_progress(plan, start, false)
+        let done = std.sync.WaitFlag.new()
+        let (tree, scan) = bdu.run_tree_scan_bg<bdu.NoOpenHook>(root, opts, start, plan, prog, bdu.NoOpenHook {}, done)
+        std.sync.WaitFlag.close(move done)
+        bdu.SlowProgress.close(move prog)
         let walked = std.perf.now_ns()
         let idx = artery.index_tree(tree)
         let f = artery.folder(tree, idx, bdu.ROOT_ID, false)

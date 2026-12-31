@@ -36,7 +36,7 @@ Windows requires Direct3D 12. The Windows installer and app are unsigned. The Ma
 
 *The Linux desktop app in Logical mode. The [sample library](scripts/sample.py) uses sparse files to demonstrate large sizes.*
 
-See the [benchmarks](PERFORMANCE.md) for timings and memory use on large folders. Device speed, filesystem and cache state affect results.
+In a [warm Linux benchmark](PERFORMANCE.md), Artery 1.1.0 scanned one million files, indexed extensions and prepared the first treemap in a median **740 ms**. Device speed, filesystem and cache state affect results.
 
 ## Explore a scan
 
